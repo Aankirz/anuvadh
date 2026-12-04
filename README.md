@@ -1,0 +1,286 @@
+# Anuvadh
+
+Anuvadh is a two-device customer support demo. Both people can type or capture microphone turns in their chosen language. The rep sees the conversation, order details, relevant company policies, and suggested replies. The rep can confirm a demo refund request or escalation. Demo actions save a case reference for the call.
+
+The company, customer records, orders, and policies in this repo are fictional. Speech turns are shown as transcripts in the spoken language. The two people can hear each other in person or on a separate call.
+
+## Choose how to run it
+
+| Goal | Mode | What you need |
+| --- | --- | --- |
+| Develop the screens or run the scripted test cases | Local | Git, Python 3.12, Node.js 22 or later, and npm. No Google account or key required. |
+| Try a real microphone with your phone and laptop | Team Cloud Run deployment | The service URL and the support access key from the team project. |
+| Run the real Google services from your workstation | Local app with Google Cloud | Project access, Google Cloud CLI, Application Default Credentials, database access, and the support access key. |
+| Deploy to a different Google Cloud project | New cloud deployment | Project and billing access, the resources and permissions below, and the support access key. |
+
+## Run locally
+
+From a terminal, clone the repository and open it.
+
+```text
+git clone https://github.com/Yh010/anuvadh.git
+cd anuvadh
+```
+
+### Windows PowerShell
+
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+npm.cmd --prefix web install
+npm.cmd --prefix web run build
+$env:ANUVADH_MODE = 'local'
+.\.venv\Scripts\python.exe -m uvicorn server.app:app --host 127.0.0.1 --port 8000
+```
+
+If `py` is unavailable and `python --version` reports Python 3.12, use `python -m venv .venv` instead.
+
+### macOS and Linux
+
+```bash
+python3.12 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+npm --prefix web install
+npm --prefix web run build
+ANUVADH_MODE=local .venv/bin/python -m uvicorn server.app:app --host 127.0.0.1 --port 8000
+```
+
+1. Open [the support desk](http://localhost:8000/support/) and [the customer screen](http://localhost:8000/customer/) in separate tabs. Open [the configuration endpoint](http://localhost:8000/api/config) to check that it reports `"mode": "local"`.
+2. Select **Lakshmi Rao**, click **Start call**, then enter the displayed code on the customer screen and click **Join call**. You can also use **Copy join link**.
+3. Type a message from the customer tab. The rep sees the transcript and simulated lookup results. The support desk’s **Play missing-order turn** and **Play refund follow-up** buttons can also populate a local conversation.
+4. Send a reply from the support desk. Both tabs should show it. Agent notes, drafts, order facts, and case controls stay on the rep screen.
+5. Rebuild the Next.js frontend after changes to `web/`. Restart Uvicorn after backend changes, or add `--reload` during development. The backend serves the built frontend from `web/out`.
+
+Local mode is for typed and scripted turns. It stores calls in memory, so restarting the server clears them. A phone treats `localhost` as the phone itself. Use the shared **HTTPS** Cloud Run deployment for a two-device microphone test.
+
+### Optional cached preview
+
+If your Windows machine already has these exact packages in its npm cache, you can build a local preview when the registry is unavailable. The standard Next.js build above remains the release build.
+
+```powershell
+$preview = Join-Path $env:TEMP 'anuvadh-preview-tools'
+New-Item -ItemType Directory -Force -Path $preview | Out-Null
+npm.cmd --prefix $preview install --offline --no-audit --no-fund react@19.2.0 react-dom@19.2.0 esbuild@0.25.12
+node scripts/build-preview.cjs $preview
+```
+
+## Use the team’s deployed app
+
+1. Sign in to the [Google Cloud Console](https://console.cloud.google.com/) and select the team’s **anuvadh** project. Copy its actual **project ID** from the project picker.
+2. Open **Cloud Run → Services → anuvadh**. Copy the **Service URL** and add `/support/` to open the rep screen.
+3. Open **Security → Secret Manager → anuvadh-support-key → Versions**. Ask the project owner for permission to access this specific secret if you can see the secret but cannot access its value. Enter the enabled version’s value into **Support access key**. Anyone testing the customer side only needs the join link.
+4. Start a call, click **Copy join link**, and open it on the phone. On each device, select the language you’ll speak, allow microphone access, and tap **Start speaking**. Tap **Finish speaking** after your turn. A turn can last up to 90 seconds.
+5. Under **Agent assist**, read **Recommended action** or **What to check**, then the suggested reply and its sources. **Use in reply** fills the composer. **Send reply** shares the message with the phone.
+
+### Credentials and where to get them
+
+| Credential or setting | Where to find it | How it’s used |
+| --- | --- | --- |
+| Google Cloud sign-in | Your team’s Google account with access to the project | The Console, Google Cloud CLI, and your local Cloud credentials. Signing in alone does not grant project roles. |
+| Local Application Default Credentials (ADC) | Run `gcloud auth application-default login` on your own machine | Lets the local backend call Gemini on Vertex AI, Speech-to-Text, Firestore, Vertex AI Search, and Cloud SQL. |
+| `SUPPORT_DEMO_KEY` | **Secret Manager → anuvadh-support-key → Versions** in the team project | Gates creation of cloud-mode support calls. Use it only in the rep’s form or your ignored local `.env`. |
+| Cloud SQL IAM username | **Cloud SQL → instance → Users** | An IAM human user uses their Google email. A PostgreSQL service-account username is the service-account email with the `.gserviceaccount.com` suffix removed. |
+| PostgreSQL owner credential | From the authorized project owner for a new database, or the password chosen when creating the instance | Used only to seed tables and grant read access. The app runtime uses IAM database authentication. |
+| Gemini API key | No separate key needed for this setup | The app uses Vertex AI with ADC locally and a service account on Cloud Run. |
+
+Keep secret values, ADC files, service-account keys, and database passwords out of Git, chat, screenshots, and build logs. The project owner can share access through Google Cloud IAM. [Google Cloud ADC setup](https://docs.cloud.google.com/docs/authentication/provide-credentials-adc) · [Cloud SQL IAM users](https://docs.cloud.google.com/sql/docs/postgres/add-manage-iam-users)
+
+## Run locally with the real Google services
+
+First finish the local frontend build above. For an existing Google Cloud project, ask its owner for the required access. You need permission to use the project as a quota project, to call the Google services, and to read the demo database through a matching Cloud SQL IAM database user. An account with permission to view the Console may still lack those permissions. [Set up local ADC](https://docs.cloud.google.com/docs/authentication/provide-credentials-adc)
+
+Run the following commands, replacing `YOUR_PROJECT_ID`.
+
+```text
+gcloud auth login
+gcloud config set project YOUR_PROJECT_ID
+gcloud auth application-default login
+gcloud auth application-default set-quota-project YOUR_PROJECT_ID
+```
+
+| Variable | Value to use |
+| --- | --- |
+| `ANUVADH_MODE` | `cloud` |
+| `GOOGLE_CLOUD_PROJECT` | The project ID from the Console project picker. |
+| `GOOGLE_CLOUD_LOCATION` | `global` for the demo Gemini setup. |
+| `GEMINI_MODEL` | `gemini-3.5-flash-lite`, the model used by the demo. |
+| `CLOUD_SQL_INSTANCE` | **Cloud SQL → instance → Overview → Connection name**. Format `PROJECT_ID:REGION:INSTANCE_NAME`. |
+| `CLOUD_SQL_USER` | The IAM database username corresponding to your local ADC identity. |
+| `CLOUD_SQL_DATABASE` | `anuvadh` or the PostgreSQL database you seeded. |
+| `SEARCH_LOCATION` | `global` if you used the provided provisioning script. |
+| `SEARCH_SERVING_CONFIG` | The full serving config printed by `scripts/provision-search.py`. |
+| `SPEECH_LOCATION`, `SPEECH_MODEL` | `global`, `long`. The long model allows pauses within a turn. |
+| `SUPPORT_DEMO_KEY` | The team secret’s value. |
+
+**Windows**
+
+```powershell
+Copy-Item .env.example .env
+# Edit .env with the values above before running these commands.
+Remove-Item Env:ANUVADH_MODE -ErrorAction SilentlyContinue
+.\.venv\Scripts\python.exe -m pip install -r requirements-cloud.txt
+.\.venv\Scripts\python.exe -m uvicorn server.app:app --host 127.0.0.1 --port 8000 --env-file .env
+```
+
+**macOS and Linux**
+
+```bash
+cp .env.example .env
+# Edit .env with the values above before running these commands.
+unset ANUVADH_MODE
+.venv/bin/python -m pip install -r requirements-cloud.txt
+.venv/bin/python -m uvicorn server.app:app --host 127.0.0.1 --port 8000 --env-file .env
+```
+
+Check [the local configuration endpoint](http://localhost:8000/api/config) for `"mode": "cloud"`. Use separate tabs on that workstation. If a corporate network blocks the database connector or Google APIs, use the team’s Cloud Run deployment for end-to-end testing.
+
+## Provision a new Google Cloud project
+
+Use this section only when the team needs a new environment. Cloud services can incur charges. Google may offer a 30-day Cloud SQL trial for eligible projects. Keep this environment on fictional data. [Cloud SQL trial terms](https://docs.cloud.google.com/sql/docs/postgres/free-trial-instance)
+
+### 1. Enable the APIs and create the runtime identity
+
+Select the new project and enable billing. Run the following commands with the project selected in `gcloud`.
+
+```text
+gcloud services enable run.googleapis.com artifactregistry.googleapis.com cloudbuild.googleapis.com aiplatform.googleapis.com speech.googleapis.com firestore.googleapis.com sqladmin.googleapis.com discoveryengine.googleapis.com storage.googleapis.com secretmanager.googleapis.com iam.googleapis.com iamcredentials.googleapis.com
+gcloud iam service-accounts create anuvadh-runtime --display-name="Anuvadh runtime"
+gcloud iam service-accounts create anuvadh-builder --display-name="Anuvadh image builder"
+```
+
+In **IAM & Admin → IAM**, grant `anuvadh-runtime` the following project roles. Use the whole service-account email, `anuvadh-runtime@PROJECT_ID.iam.gserviceaccount.com`, when adding the Google Cloud IAM principal.
+
+| Role | ID |
+| --- | --- |
+| Vertex AI User | `roles/aiplatform.user` |
+| Cloud Speech Client | `roles/speech.client` |
+| Datastore User | `roles/datastore.user` |
+| Cloud SQL Client | `roles/cloudsql.client` |
+| Cloud SQL Instance User | `roles/cloudsql.instanceUser` |
+| Discovery Engine Viewer | `roles/discoveryengine.viewer` |
+
+Grant the person deploying permission to use the build and runtime service accounts as appropriate. The runtime account gets **Secret Manager Secret Accessor** on the support key secret in step 5. [Cloud Build service-account setup](https://docs.cloud.google.com/build/docs/securing-builds/configure-user-specified-service-accounts) · [Cloud Run secrets](https://docs.cloud.google.com/run/docs/configuring/services/secrets)
+
+### 2. Create Firestore
+
+Create the **default** Firestore database in **Native mode**. Choose your demo region, for example Mumbai (`asia-south1`). In **Firestore → Time-to-live**, enable a TTL policy for collection group `anuvadh_calls`, field `expires_at`. The app rejects expired calls after 30 minutes. Firestore removes the stored session through the TTL policy.
+
+### 3. Provision PostgreSQL and load the demo data
+
+1. Create a Cloud SQL for **PostgreSQL** instance, ideally in the same region as Cloud Run. Enable the `cloudsql.iam_authentication=on` database flag. The default configuration here uses the Cloud SQL connector with the instance’s public IP. The connector handles the authenticated connection.
+2. In the instance’s **Databases** tab, create a database named `anuvadh`.
+3. Under **Users**, add `anuvadh-runtime@PROJECT_ID.iam.gserviceaccount.com` as an IAM service-account user. For a CLI setup, Cloud SQL for PostgreSQL takes the shortened database username.
+
+```text
+gcloud sql databases create anuvadh --instance=INSTANCE_NAME
+gcloud sql users create anuvadh-runtime@PROJECT_ID.iam --instance=INSTANCE_NAME --type=cloud_iam_service_account
+```
+
+4. Install the cloud Python dependencies and authenticate with ADC. Run `python scripts/seed.py sql` from the repo root, using the project’s virtual environment. Execute the printed SQL as the database owner against `anuvadh`. You can use a PostgreSQL client or Cloud SQL Studio if enabled. The script creates and loads the fictional customer and order tables. It can be run again to update the fixtures.
+5. Grant the runtime user read access, replacing `PROJECT_ID`. Run these statements in the `anuvadh` database.
+
+```sql
+GRANT CONNECT ON DATABASE anuvadh TO "anuvadh-runtime@PROJECT_ID.iam";
+GRANT USAGE ON SCHEMA public TO "anuvadh-runtime@PROJECT_ID.iam";
+GRANT SELECT ON customers, orders TO "anuvadh-runtime@PROJECT_ID.iam";
+```
+
+6. If your workstation supports direct connector access, `scripts/seed-cloud-sql.py` can run both the seed and the grants. Run it with `PROJECT_ID:REGION:INSTANCE_NAME anuvadh anuvadh-runtime@PROJECT_ID.iam --password-file PATH_OUTSIDE_THE_REPO`. The password file must contain the PostgreSQL `postgres` credential and stay outside the repo. The seed script gives the runtime account read access only. [Cloud SQL connectors](https://docs.cloud.google.com/sql/docs/postgres/connect-connectors)
+
+### 4. Index the policy knowledge base
+
+Authenticate as a principal allowed to create or update the search app and load documents. From the project root, run this with the virtual environment’s Python.
+
+```text
+python scripts/provision-search.py PROJECT_ID
+```
+
+The script creates the global `anuvadh-policies` data store and `anuvadh-policy-search` search app if needed, updates the schema, and indexes [the policy fixtures](data/policies.json). Copy the printed path into `SEARCH_SERVING_CONFIG`. If a new policy is missing right after import, wait for indexing to finish and confirm it in the Search app before testing the UI. [Create a search data store](https://docs.cloud.google.com/generative-ai-app-builder/docs/create-data-store-es)
+
+### 5. Save the support key and deploy Cloud Run
+
+1. In **Secret Manager**, create `anuvadh-support-key` with a strong, randomly generated value. Grant Secret Accessor on this secret to the runtime service account. Keep a value you can retrieve in Secret Manager for the rep’s sign-in form.
+2. In **Artifact Registry**, create a Docker repository named `anuvadh` in your deployment region. Give `anuvadh-builder` **Artifact Registry Writer** on that repository and **Logs Writer** in the project. Give the builder **Storage Object Viewer** on the Cloud Build source bucket, typically `gs://PROJECT_ID_cloudbuild`. If the bucket doesn’t exist yet, create it first or specify an existing project-owned bucket with `--gcs-source-staging-dir`.
+3. Create an ignored `cloud.env.yaml` in the repo root. Use the same settings table as above, with the runtime’s Cloud SQL IAM username. Use a YAML mapping, with one `KEY: value` per line. Leave `SUPPORT_DEMO_KEY` out of this file because Cloud Run injects it from Secret Manager. See [the env template](.env.example) for the variable names.
+Example `cloud.env.yaml` for the default resource names:
+
+```yaml
+ANUVADH_MODE: "cloud"
+GOOGLE_CLOUD_PROJECT: "YOUR_PROJECT_ID"
+GOOGLE_CLOUD_LOCATION: "global"
+GEMINI_MODEL: "gemini-3.5-flash-lite"
+CLOUD_SQL_INSTANCE: "YOUR_PROJECT_ID:REGION:INSTANCE_NAME"
+CLOUD_SQL_USER: "anuvadh-runtime@YOUR_PROJECT_ID.iam"
+CLOUD_SQL_DATABASE: "anuvadh"
+SEARCH_LOCATION: "global"
+SEARCH_SERVING_CONFIG: "projects/YOUR_PROJECT_ID/locations/global/collections/default_collection/engines/anuvadh-policy-search/servingConfigs/default_search"
+SPEECH_LOCATION: "global"
+SPEECH_MODEL: "long"
+```
+
+4. In the commands below replace `PROJECT_ID`, `REGION`, and `RELEASE_TAG`. Run them from the repo root. Use a new release tag for each revision.
+
+```text
+gcloud builds submit --project=PROJECT_ID --config=cloudbuild.yaml --service-account=projects/PROJECT_ID/serviceAccounts/anuvadh-builder@PROJECT_ID.iam.gserviceaccount.com --substitutions=_IMAGE=REGION-docker.pkg.dev/PROJECT_ID/anuvadh/support:RELEASE_TAG
+gcloud run deploy anuvadh --project=PROJECT_ID --region=REGION --image=REGION-docker.pkg.dev/PROJECT_ID/anuvadh/support:RELEASE_TAG --service-account=anuvadh-runtime@PROJECT_ID.iam.gserviceaccount.com --allow-unauthenticated --min-instances=0 --max-instances=2 --timeout=150 --memory=1Gi --env-vars-file=cloud.env.yaml --set-secrets=SUPPORT_DEMO_KEY=anuvadh-support-key:latest
+```
+
+5. Open the Cloud Run **Service URL** and check `/api/config`. It should report cloud mode and return the fictional customer list. Open `/support/` on the laptop and use the join link on the phone. The service URL is accessible to browsers. Starting a rep call requires the support key, and an active call uses distinct rep and customer session credentials.
+
+## Test the app end to end
+
+### Automated backend checks
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements-test.txt
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+```
+
+On macOS or Linux, use `.venv/bin/python` in place of the Windows path. Run the tests with local mode selected and no cloud environment file loaded. The suite checks the shared transcript, call security, ordering, audio transport, lookup failures, policy decisions, and case actions.
+
+### Manual scenarios
+
+Start a fresh call for each row. Leave the previous call from both tabs before pairing again. Type the examples first, then repeat them with microphones on the hosted deployment. Check which language is selected before speaking.
+
+| Scenario | Exact input or action | Expected behavior |
+| --- | --- | --- |
+| Two-way conversation | Phone says “My order didn’t arrive.” Laptop sends “I’ll check your delivery.” | Both screens show both turns. The rep sees the order and policy sources. |
+| Eligible refund | Select **Lakshmi Rao**. Phone says “My order didn’t arrive and I paid for it.” Laptop says “I’ll initiate a refund.” | Agent assist shows order **QB-1042**, ₹349, and **Initiate refund**. Open it, check both verifications, and confirm to receive an **RF-…** reference. |
+| Refund timing | After confirming the refund, the phone asks “When will I receive my refund?” or **मुझे रिफंड कब मिलेगा?** | The rep’s draft cites the saved reference and pending status. It gives a payment date only if one is confirmed. |
+| Supervisor review | Select **Srinivas Reddy**. Phone reports a missing order. Laptop says “I’ll initiate a refund.” | Order **QB-2048**, ₹529, appears. The Standard-member case offers **Escalate matter**. Confirming records the demo case with an **ESC-…** reference. |
+| Food-safety escalation | In a fresh call, phone says “I found a cockroach in my food.” | **Recommended action** says to escalate immediately and shows the food-safety policy and **Escalate matter**. |
+| Withdraw the complaint | Phone says “I was just joking. I don’t want to escalate the matter.” | The action disappears and the draft acknowledges the correction and invites feedback. If an escalation was already confirmed, its record stays visible to the rep. |
+| Direct order-number question | In Srinivas’s call, phone asks **मेरा ऑर्डर नंबर क्या है?** | The draft says “Your order number is QB-2048.” |
+| Wrong customer’s order | In Srinivas’s call, phone types “Check order QB-1042.” | Lakshmi’s order is hidden and the rep is asked to confirm the number. |
+| Unrelated turn | After an order lookup, phone asks “How far away is Mars?” | Context for the unrelated turn clears. Previously recorded cases remain visible to the rep. |
+| Microphone pause | Say a phrase, pause for 5–8 seconds, say another phrase, then tap **Finish speaking**. Try both roles. | The mic continues through the pause, and both clauses appear in the transcript. |
+| Privacy and reconnect | Refresh both screens in the same tabs and try the join link in a third browser. | The original tabs resume. The phone has no internal cards or action buttons. A second customer cannot join the same call. |
+
+Test refund and escalation controls with fictional orders only. A case is created when the rep clicks **Confirm**. The app records the demo request and does not transfer money.
+
+### Troubleshooting
+
+| Symptom | What to check |
+| --- | --- |
+| Support page returns **503** locally | Build the frontend and restart Uvicorn so it mounts `web/out`. |
+| No mic button or access denied | `/api/config` must return cloud mode. Open via HTTPS for testing from a phone. Allow microphone access in the browser and choose the spoken language. |
+| Google API returns **403** | Check project selection, enabled APIs, ADC, and quota project. Then check the specific permission for the call that failed. |
+| Cloud SQL login fails | Ensure IAM database auth is enabled, the username matches the ADC or runtime identity, and database grants exist. Confirm the connector can reach the Cloud SQL API and the instance. |
+| Search returns no policy | Verify `SEARCH_SERVING_CONFIG`, check that the script imported the documents, and confirm that indexing has completed. |
+| Phone shows an earlier call | Click **Leave call** on both screens, then open the new join link. The app restores the current call from each tab’s session storage. |
+| Rep cannot start a cloud call | Check the support key’s enabled version in Secret Manager and the Cloud Run secret configuration. |
+| Cloud SQL demo stops returning data | Check the instance state and trial expiration in **Cloud SQL → instance → Overview**. |
+| Agent assist fails or gives the wrong advice | In Cloud Run logs, check whether lookup failed or returned no match. Record the exact words, selected language, demo customer, order shown, suggested reply, and action buttons. |
+
+## Where to continue development
+
+| Area | Start here |
+| --- | --- |
+| Rep console, customer page, and case controls | [web/app/desk.js](web/app/desk.js) |
+| Browser recording and PCM capture | [web/app/microphone.js](web/app/microphone.js), [web/public/pcm-worklet.js](web/public/pcm-worklet.js) |
+| API, speech streaming, and call state | [server/app.py](server/app.py), [server/speech.py](server/speech.py), [server/sessions.py](server/sessions.py) |
+| Gemini policy lookup and action decisions | [server/agent.py](server/agent.py), [server/evidence.py](server/evidence.py), [server/cases.py](server/cases.py) |
+| Demo records and policies | [data/](data/), [scripts/](scripts/) |
+| Tests | [tests/](tests/) |
+
+Before opening a pull request, run the backend tests, build the web app, and run the relevant manual scenario on both screens. Include the demo customer, language, and expected behavior in bug reports.

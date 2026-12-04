@@ -1,0 +1,5 @@
+[
+  {"id":"QB-1042","customer_id":"QB-C101","placed_at":"2026-12-04T19:04:00+05:30","status":"Marked delivered","status_at":"2026-12-04T19:42:00+05:30","amount_inr":349,"item":"Masala dosa family meal"},
+  {"id":"QB-0936","customer_id":"QB-C101","placed_at":"2026-11-22T12:30:00+05:30","status":"Delivered","status_at":"2026-11-22T13:02:00+05:30","amount_inr":269,"item":"South Indian lunch combo"},
+  {"id":"QB-2048","customer_id":"QB-C102","placed_at":"2026-12-04T18:05:00+05:30","status":"Marked delivered","status_at":"2026-12-04T18:40:00+05:30","amount_inr":529,"item":"Veg biryani meal"}
+]
