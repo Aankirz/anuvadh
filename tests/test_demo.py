@@ -229,7 +229,7 @@ class DemoFlow(unittest.TestCase):
         self.assertEqual(self.post(customer, "What happened to order QB-1042?").status_code, 200)
         lookup = self.view(rep)["lookup"]
         self.assertNotIn("order", {item["kind"] for item in lookup["evidence"]})
-        self.assertEqual(lookup["suggestion"], "Confirm the order number with the customer.")
+        self.assertEqual(lookup["suggestion"], "Order QB-1042 is not on this customer's account. Confirm the order number.")
 
     def test_unknown_order_unrelated_turn_and_duplicate_id(self):
         rep, customer = self.pair("QB-C101")
