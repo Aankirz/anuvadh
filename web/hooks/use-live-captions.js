@@ -35,8 +35,9 @@ export function useLiveCaptions(call, stream, language, enabled, onSaved) {
 
     function open() {
       if (stopped) return;
-      const url = new URL('/api/calls/' + call.code + '/audio', location.href);
-      url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+      // On Vercel the API is proxied, but WebSockets are not, so captions go straight to the backend.
+      const url = new URL('/api/calls/' + call.code + '/audio', process.env.NEXT_PUBLIC_API_ORIGIN || location.href);
+      url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
       socket = new WebSocket(url);
       const current = socket;
       current.onopen = () => current.send(JSON.stringify({ token: call.token, language, rate: context.sampleRate }));

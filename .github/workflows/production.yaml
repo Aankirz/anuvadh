@@ -1,0 +1,81 @@
+name: Production Deploy
+
+# Deploys the frontend on main to production with the Vercel CLI, authenticated as one
+# service account (VERCEL_TOKEN), so commit authors don't need Vercel seats. Git deploys
+# are off in web/vercel.json. The backend stays on Cloud Run: Vercel proxies /api to it,
+# and live captions connect to it directly (Vercel does not proxy WebSockets).
+on:
+  push:
+    branches:
+      - main
+
+# One production deploy at a time; queued ones run in order.
+concurrency:
+  group: production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    env:
+      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+      # The Cloud Run backend, for example https://anuvadh-xxxx.asia-south1.run.app (no trailing slash).
+      NEXT_PUBLIC_API_ORIGIN: ${{ vars.ANUVADH_API_ORIGIN }}
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-test.txt
+
+      - name: Set up Node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Backend tests
+        working-directory: .
+        run: |
+          pip install -r requirements-test.txt
+          ANUVADH_MODE=local python -m unittest discover -s tests
+
+      - name: Install
+        run: npm ci
+
+      - name: Audit
+        run: npm audit --audit-level high
+
+      - name: Point the API proxy at the backend
+        run: |
+          if [[ ! "$NEXT_PUBLIC_API_ORIGIN" =~ ^https://[^/]+$ ]]; then
+            echo "Set the repository variable ANUVADH_API_ORIGIN to the Cloud Run URL (https://..., no trailing slash)."
+            exit 1
+          fi
+          sed -i "s|__API_ORIGIN__|$NEXT_PUBLIC_API_ORIGIN|" vercel.json
+
+      - name: Install Vercel CLI
+        run: npm install --global vercel@62.7.0
+
+      - name: Pull Vercel environment
+        run: vercel pull --yes --environment=production --token=${{ secrets.VERCEL_TOKEN }}
+
+      - name: Build project
+        run: vercel build --prod --token=${{ secrets.VERCEL_TOKEN }}
+
+      - name: Deploy to Vercel (production)
+        run: |
+          url=$(vercel deploy --prebuilt --prod --token=${{ secrets.VERCEL_TOKEN }})
+          echo "Deployed $GITHUB_SHA to $url"

@@ -53,6 +53,18 @@ ANUVADH_MODE=local .venv/bin/python -m uvicorn server.app:app --host 127.0.0.1 -
 
 Local mode is for typed and scripted turns. It stores calls in memory, so restarting the server clears them. A phone treats `localhost` as the phone itself. Use the shared **HTTPS** Cloud Run deployment for a two-device voice call.
 
+## Deploy the frontend to Vercel
+
+Same setup as simbian-internal-tools. Vercel's Git deploys are off (`web/vercel.json`).
+- **Pull requests** run `.github/workflows/pull-request.yaml`: backend tests, `npm audit` and the frontend build, with no secrets and no preview deploy. One result comment on the PR is updated in place.
+- **A push to `main`** runs `.github/workflows/production.yaml`, which builds and deploys `web/` with the Vercel CLI.
+
+The backend stays on Cloud Run. Vercel forwards `/api/*` to it. Live captions connect to it directly, because Vercel does not forward WebSockets.
+
+One-time setup, in the GitHub repository settings (needs admin):
+1. Secrets: `VERCEL_TOKEN`, `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID` (from `vercel link` in `web/`, then `web/.vercel/project.json`).
+2. Variable: `ANUVADH_API_ORIGIN`, the Cloud Run URL, for example `https://anuvadh-xxxx.asia-south1.run.app` (no trailing slash).
+
 ## Use the team’s deployed app
 
 1. Sign in to the [Google Cloud Console](https://console.cloud.google.com/) and select the team’s **anuvadh** project. Copy its actual **project ID** from the project picker.
