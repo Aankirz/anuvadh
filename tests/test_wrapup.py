@@ -246,3 +246,19 @@ class RegionalRefundWords(unittest.TestCase):
         from server.intents import keyword_intent
         for text in ("ನನಗೆ ಹಣ ವಾಪಸ್ ಬೇಕು", "నాకు డబ్బు తిరిగి కావాలి"):
             self.assertEqual(keyword_intent(text), "CHECK_REFUND", text)
+
+
+class CustomerListNeedsKey(unittest.TestCase):
+    def setUp(self):
+        self.client = self.enterContext(TestClient(app))
+        self.saved, app.state.support_key = app.state.support_key, "right-key"
+        self.addCleanup(setattr, app.state, "support_key", self.saved)
+
+    def test_public_config_has_no_customer_names(self):
+        self.assertNotIn("customers", self.client.get("/api/config").json())
+
+    def test_customers_need_the_support_key(self):
+        self.assertEqual(self.client.get("/api/customers").status_code, 403)
+        listed = self.client.get("/api/customers", headers={"X-Support-Key": "right-key"})
+        self.assertEqual(listed.status_code, 200)
+        self.assertTrue(listed.json())
