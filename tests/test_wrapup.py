@@ -200,3 +200,26 @@ class FoodSafetyAfterEscalation(WrapUpFlow):
             "kind": "escalate", "order_id": "QB-4410", "turn_id": lookup["turn_id"]})
         self.say(rep, customer, "There was a cockroach in my paneer thali, order QB-4410")
         self.assertIn("Food safety", self.view(rep)["lookup"]["suggestion"])
+
+
+class RetractionKeepsEarlierComplaint(WrapUpFlow):
+    """The production call: missing order, escalated, a cockroach report, then 'I was joking, but the order never came'."""
+
+    def call(self):
+        rep, customer = self.open_call("QB-C104")
+        self.say(rep, customer, "My order QB-4410 never arrived. I want my money back.")
+        self.client.post(f"/api/calls/{rep['code']}/actions", headers=self.auth(rep), json={
+            "kind": "escalate", "order_id": "QB-4410", "turn_id": self.view(rep)["lookup"]["turn_id"]})
+        self.say(rep, customer, "मेरे पनीर थाली में कॉकरोच मिला, ऑर्डर QB-4410 वाला।", "hi-IN")
+        self.say(rep, customer, "सॉरी, मैं मज़ाक कर रहा था। खाना ठीक था, बस ऑर्डर नहीं आया।", "hi-IN")
+        return rep
+
+    def test_advice_returns_to_the_open_refund_case(self):
+        lookup = self.view(self.call())["lookup"]
+        self.assertNotIn("withdrew", lookup["suggestion"])
+        self.assertNotIn("like about your order", lookup["reply_draft"])
+
+    def test_the_call_is_not_filed_as_food_safety(self):
+        draft = self.wrapup(self.call()).json()
+        self.assertEqual(draft["intent"], "CHECK_REFUND")
+        self.assertNotEqual(draft["ticket"]["team"], "Food safety")

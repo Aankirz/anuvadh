@@ -8,6 +8,7 @@ from datetime import datetime
 
 from fastapi import HTTPException
 
+from .food_safety import food_safety_context
 from .intents import ESCALATION_WORDS, REFUND_INTENTS, Intent
 
 OUTCOMES = {
@@ -62,9 +63,14 @@ def primary_intent(session):
     intents = set(session.get("intents", []))
     latest = session.get("lookup", {}).get("intent")
     escalated = any(action["kind"] == "escalate" for action in session.get("case_actions", []))
-    # A report the customer took back (and nobody escalated) is not what the call is filed under.
+    # A food-safety report the customer took back is not what the call is filed under,
+    # unless a case was already opened for it. A case opened for a refund does not count.
+    food_case = any(action["kind"] == "escalate" and action.get("intent") == Intent.FOOD_SAFETY
+                    for action in session.get("case_actions", []))
+    if food_safety_context(session["turns"])[0] is None and not food_case:
+        intents -= {Intent.FOOD_SAFETY}
     if latest in {Intent.FOOD_SAFETY_RETRACTED, Intent.WITHDRAW_ESCALATION} and not escalated:
-        intents -= {Intent.FOOD_SAFETY, Intent.REVIEW_ESCALATION}
+        intents -= {Intent.REVIEW_ESCALATION}
     if Intent.REVIEW_ESCALATION in intents and not customer_asked_for_supervisor(session):
         intents = (intents - {Intent.REVIEW_ESCALATION}) | {Intent.CHECK_REFUND}
     ranked = [intent for intent in INTENT_PRIORITY if intent in intents]
