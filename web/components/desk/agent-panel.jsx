@@ -37,9 +37,9 @@ export function agentState(lookup, pending, onCall) {
 
 function AgentHeader({ state, mode, streams }) {
   const [title, detail] = STATE_LABELS[state];
-  return <div className="relative flex items-center gap-4 border-b px-5 py-4">
-    <div className="relative -my-3 -ml-2 size-32 shrink-0">
-      <AgentOrb state={state} streams={streams} className="size-32" />
+  return <div className="relative flex items-center gap-3 border-b px-5 py-3">
+    <div className="relative -my-2 -ml-2 size-20 shrink-0">
+      <AgentOrb state={state} streams={streams} className="size-20" />
     </div>
     <div className="min-w-0">
       <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">Agent</p>
@@ -199,10 +199,10 @@ function Checklist({ items }) {
         {item.passed
           ? <CircleCheck className="size-4 shrink-0 text-success" aria-label="Done" />
           : <Circle className="size-4 shrink-0 text-muted-foreground/60" aria-label="To do" />}
-        <span className={item.passed ? 'text-muted-foreground line-through decoration-muted-foreground/40' : ''}>{item.label}</span>
+        <span className={item.passed ? 'text-muted-foreground' : ''}>{item.label}</span>
       </li>)}
     </ul>
-    {next?.tip && <p className="rounded-lg bg-muted px-3 py-2 text-sm text-muted-foreground"><span className="font-medium text-foreground">Next: </span>{next.tip}</p>}
+    {next?.tip && <p className="text-sm text-muted-foreground"><span className="font-medium text-foreground">Next: </span>{next.tip}</p>}
   </section>;
 }
 

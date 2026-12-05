@@ -58,7 +58,7 @@ export function LanguageSelect({ id, value, onChange, languages, disabled, class
 }
 
 /** Mute + hang up while on a call; the rep also gets "Call customer" when idle. */
-export function CallButtons({ voice, role, canCall, size = 'sm' }) {
+export function CallButtons({ voice, role, canCall, size = 'sm', quiet = false }) {
   if (voice.incoming) return <div className="flex gap-2">
     <Button size={size} className="bg-success text-white hover:bg-success/90" onClick={voice.answer}><Phone />Answer</Button>
     <Button size={size} variant="destructive" onClick={voice.hangUp}><PhoneOff />Decline</Button>
@@ -70,7 +70,7 @@ export function CallButtons({ voice, role, canCall, size = 'sm' }) {
     <Button size={size} variant="destructive" onClick={voice.hangUp}><PhoneOff />Hang up</Button>
   </div>;
   if (role !== 'rep') return null;
-  return <Button size={size} disabled={!canCall} onClick={voice.start}>
+  return <Button size={size} variant={quiet ? 'outline' : 'default'} disabled={!canCall} onClick={voice.start}>
     <Phone />{voice.stage === 'ended' ? 'Call again' : 'Call customer'}
   </Button>;
 }

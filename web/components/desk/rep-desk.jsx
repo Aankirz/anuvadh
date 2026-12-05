@@ -107,6 +107,7 @@ function CopyLink({ code }) {
 function CallBar({ session, wrapping, onWrapUp }) {
   const { config, desk, voice, captions, language, setLanguage, leave } = session;
   const { call, state } = desk;
+  const afterCall = voice.stage === 'ended' && state?.turns.length > 0;
   return <div className="flex flex-wrap items-center gap-x-6 gap-y-3 border-b px-4 py-3 sm:px-6">
     <div className="flex min-w-0 items-center gap-3">
       <span className="grid size-10 shrink-0 place-items-center rounded-full bg-muted text-sm font-medium">{initials(call.customer.name)}</span>
@@ -119,9 +120,10 @@ function CallBar({ session, wrapping, onWrapUp }) {
       <CopyLink code={call.code} />
       <label className="sr-only" htmlFor="rep-language">You speak</label>
       <LanguageSelect id="rep-language" value={language} onChange={setLanguage} languages={config.languages} />
-      <CallButtons voice={voice} role="rep" canCall={state?.customer_joined} />
+      {/* After a call ends, wrapping up is the next job, so it takes the primary button. */}
+      <CallButtons voice={voice} role="rep" canCall={state?.customer_joined} quiet={afterCall} />
       {!isOnCall(voice) && !wrapping && state?.turns.length > 0 &&
-        <Button size="sm" variant="outline" onClick={onWrapUp}><ClipboardCheck />Wrap up</Button>}
+        <Button size="sm" variant={afterCall ? 'default' : 'outline'} onClick={onWrapUp}><ClipboardCheck />Wrap up</Button>}
       <Tooltip>
         <TooltipTrigger asChild><Button variant="ghost" size="icon-sm" aria-label="Leave call" onClick={() => leave()}><LogOut /></Button></TooltipTrigger>
         <TooltipContent>Leave call</TooltipContent>

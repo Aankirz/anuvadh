@@ -167,6 +167,14 @@ function KeyForm({ onSubmit, message }) {
   </main>;
 }
 
+/** One sentence a manager can act on, built only from the saved calls. */
+function headline({ totals, unresolved_reasons: reasons }) {
+  const open = reasons.reduce((sum, item) => sum + item.count, 0);
+  const calls = `${totals.calls} ${totals.calls === 1 ? 'call' : 'calls'}`;
+  if (!open) return `All ${calls} were resolved on the call.`;
+  return `${open} of ${calls} stayed open. Most common cause: ${reasons[0].label.toLowerCase()}.`;
+}
+
 function Dashboard({ data, onRefresh }) {
   const [selected, setSelected] = useState(null);
   const { totals } = data;
@@ -179,8 +187,8 @@ function Dashboard({ data, onRefresh }) {
   return <main className="mx-auto flex w-full max-w-[1280px] flex-col gap-10 px-4 py-8 sm:px-6">
     <div className="flex items-end gap-4">
       <div>
-        <h1 className="text-2xl font-semibold tracking-tight">Support insights</h1>
-        <p className="text-sm text-muted-foreground">Every saved call, checked automatically. Updates every 10 seconds.</p>
+        <p className="text-sm text-muted-foreground">Support insights · updates every 10 seconds</p>
+        <h1 className="mt-1 max-w-3xl text-2xl font-semibold tracking-tight text-balance sm:text-3xl">{headline(data)}</h1>
       </div>
       <Button variant="outline" size="sm" className="ml-auto" onClick={onRefresh}><RotateCw />Refresh</Button>
     </div>
