@@ -257,6 +257,9 @@ Start a fresh call for each row. Leave the previous call from both tabs before p
 | Wrong customer’s order | In Srinivas’s call, phone types “Check order QB-1042.” | Lakshmi’s order is hidden and the rep is asked to confirm the number. |
 | Unrelated turn | After an order lookup, phone asks “How far away is Mars?” | Context for the unrelated turn clears. Previously recorded cases remain visible to the rep. |
 | Microphone pause | Say a phrase, pause for 5–8 seconds, say another phrase, then tap **Finish speaking**. Try both roles. | The mic continues through the pause, and both clauses appear in the transcript. |
+| Live call checklist | During any call, watch **Call checklist** in Agent assist while the rep greets, apologises, reads the order number and records the action. | Items tick off as they happen (7/7 for a well-handled call). **Next:** names the first open item. |
+| Wrap up and ticket | After the refund call, end the call or click **Wrap up**. Change the outcome, add a note, then **Save and raise ticket**. | The summary, outcome, ticket (team, priority, reply-within time) and quality score are drafted. Changing the outcome changes the ticket. The desk confirms the saved ticket. |
+| Insights | Open **Insights** after saving a few calls with different outcomes. | Resolution rate, handle time, after-call work time, why calls stay open, coaching focus and languages come from the saved calls. Select a call to see its summary, ticket, checks and transcript. |
 | Privacy and reconnect | Refresh both screens in the same tabs and try the join link in a third browser. | The original tabs resume. The phone has no internal cards or action buttons. A second customer cannot join the same call. |
 
 Test refund and escalation controls with fictional orders only. A case is created when the rep clicks **Confirm**. The app records the demo request and does not transfer money.
@@ -290,6 +293,9 @@ Test refund and escalation controls with fictional orders only. A case is create
 | Reading intent from the conversation | [server/intents.py](server/intents.py), [server/food_safety.py](server/food_safety.py) |
 | Finding evidence (keyword search locally, Gemini in cloud) | [server/lookup.py](server/lookup.py), [server/gemini.py](server/gemini.py), [server/evidence.py](server/evidence.py) |
 | Advice, reply drafts, and refund/escalation rules | [server/guidance.py](server/guidance.py) |
+| After-call summary, outcome, ticket and QA checks | [server/wrapup.py](server/wrapup.py), [web/components/desk/wrap-up.jsx](web/components/desk/wrap-up.jsx) |
+| Insights over saved calls | [server/insights.py](server/insights.py), [web/components/insights/insights-page.jsx](web/components/insights/insights-page.jsx) |
+| Market research behind the features | [docs/research.md](docs/research.md) |
 | Demo records and policies | [data/](data/), [scripts/](scripts/) |
 | Tests | [tests/](tests/) |
 

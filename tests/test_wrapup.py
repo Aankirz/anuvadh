@@ -1,0 +1,155 @@
+import unittest
+from uuid import uuid4
+
+from fastapi.testclient import TestClient
+
+from server.app import app
+from server.sessions import MemorySessions
+
+
+class WrapUpFlow(unittest.TestCase):
+    def setUp(self):
+        self.client = self.enterContext(TestClient(app))
+        app.state.sessions = MemorySessions()
+
+    def open_call(self, customer_id):
+        rep = self.client.post("/api/calls", json={"customer_id": customer_id}).json()
+        customer = self.client.post("/api/join", json={"code": rep["code"]}).json()
+        return rep, customer
+
+    def say(self, call, actor, text, language="en-IN"):
+        response = self.client.post(f"/api/calls/{call['code']}/turns", headers=self.auth(actor),
+                                    json={"id": str(uuid4()), "language": language, "text": text})
+        self.assertEqual(response.status_code, 200, response.text)
+
+    def auth(self, actor):
+        return {"Authorization": f"Bearer {actor['token']}"}
+
+    def view(self, rep):
+        return self.client.get(f"/api/calls/{rep['code']}", headers=self.auth(rep)).json()
+
+    def wrapup(self, rep, outcome=None, notes=""):
+        if outcome is None:
+            return self.client.get(f"/api/calls/{rep['code']}/wrapup", headers=self.auth(rep))
+        return self.client.post(f"/api/calls/{rep['code']}/wrapup", headers=self.auth(rep),
+                                json={"outcome": outcome, "notes": notes})
+
+    def refund_call(self):
+        rep, customer = self.open_call("QB-C101")
+        self.say(rep, rep, "Hello, thank you for calling QuickBite. How can I help?")
+        self.say(rep, customer, "My order QB-1042 never arrived, I want a refund")
+        action = self.view(rep)["lookup"]["available_actions"][0]
+        response = self.client.post(f"/api/calls/{rep['code']}/actions", headers=self.auth(rep), json={
+            "kind": action["kind"], "order_id": action["order_id"], "turn_id": self.view(rep)["lookup"]["turn_id"],
+            "delivery_verified": True, "payment_verified": True,
+        })
+        self.assertEqual(response.status_code, 200, response.text)
+        self.say(rep, rep, "I'm sorry about order QB-1042. I've submitted the refund and you'll get an update within 48 hours.")
+        return rep, customer
+
+
+class Draft(WrapUpFlow):
+    def test_refund_call_is_drafted_as_refund_with_a_refunds_ticket(self):
+        rep, _ = self.refund_call()
+        draft = self.wrapup(rep).json()
+        self.assertEqual((draft["outcome"], draft["intent"]), ("refund_requested", "CHECK_REFUND"))
+        self.assertEqual((draft["ticket"]["team"], draft["ticket"]["orders"]), ("Refunds", ["QB-1042"]))
+        self.assertIn("Lakshmi Rao", draft["summary"])
+
+    def test_a_well_handled_call_passes_every_qa_check(self):
+        rep, _ = self.refund_call()
+        qa = self.wrapup(rep).json()["qa"]
+        self.assertEqual([item["key"] for item in qa["checks"] if not item["passed"]], [])
+        self.assertEqual(qa["score"], 100)
+
+    def test_skipping_the_recommended_action_costs_score_and_leaves_follow_up(self):
+        rep, customer = self.open_call("QB-C104")
+        self.say(rep, customer, "My order never arrived, can I get a refund?")
+        draft = self.wrapup(rep).json()
+        self.assertEqual((draft["outcome"], draft["reason"]), ("follow_up", "Next step not taken on the call"))
+        failed = {item["key"]: item["tip"] for item in draft["qa"]["checks"] if not item["passed"]}
+        self.assertIn("action", failed)
+        self.assertTrue(failed["action"])
+
+    def test_a_withdrawn_refund_needs_no_action(self):
+        rep, customer = self.open_call("QB-C102")
+        self.say(rep, customer, "My order QB-2207 is missing, please refund")
+        self.say(rep, customer, "Oh wait, my neighbour had it. No refund needed")
+        checks = {item["key"]: item["passed"] for item in self.wrapup(rep).json()["qa"]["checks"]}
+        self.assertTrue(checks["action"])
+
+    def test_food_safety_is_escalated_urgently(self):
+        rep, customer = self.open_call("QB-C103")
+        self.say(rep, customer, "There was a cockroach in my paneer thali, order QB-3107")
+        ticket = self.wrapup(rep).json()["ticket"]
+        self.assertEqual((ticket["team"], ticket["priority"], ticket["sla_hours"]), ("Food safety", "urgent", 4))
+
+    def test_live_checklist_shows_gaps_during_the_call_to_the_rep_only(self):
+        rep, customer = self.open_call("QB-C104")
+        self.say(rep, customer, "My order never arrived, can I get a refund?")
+        checklist = {item["key"]: item["passed"] for item in self.view(rep)["checklist"]}
+        self.assertFalse(checklist["action"])
+        self.assertEqual(len(checklist), 7)
+        self.assertNotIn("checklist", self.client.get(f"/api/calls/{rep['code']}", headers=self.auth(customer)).json())
+
+    def test_only_the_rep_can_wrap_up(self):
+        rep, customer = self.open_call("QB-C101")
+        self.assertEqual(self.wrapup(customer).status_code, 403)
+
+
+    def test_over_limit_refund_is_filed_as_refund_not_a_supervisor_request(self):
+        rep, customer = self.open_call("QB-C104")
+        self.say(rep, customer, "My order QB-4410 never arrived. I want my money back.")
+        self.say(rep, rep, "Your case is with a supervisor. I'll share an update.")
+        draft = self.wrapup(rep, "escalated").json()
+        self.assertEqual((draft["intent"], draft["reason"]), ("CHECK_REFUND", "Refund needs supervisor approval"))
+
+    def test_customer_asking_for_a_supervisor_is_recorded_as_such(self):
+        rep, customer = self.open_call("QB-C104")
+        self.say(rep, customer, "Order QB-4410 is missing, please escalate this to a supervisor")
+        self.assertEqual(self.wrapup(rep, "escalated").json()["reason"], "Customer asked for a supervisor")
+
+
+class Save(WrapUpFlow):
+    def test_saving_records_the_rep_decision_and_feeds_insights(self):
+        rep, _ = self.refund_call()
+        saved = self.wrapup(rep, "refund_requested", "Customer prefers a call back").json()
+        self.assertEqual((saved["saved"], saved["ticket"]["notes"]), (True, "Customer prefers a call back"))
+        totals = self.client.get("/api/insights").json()["totals"]
+        self.assertEqual((totals["calls"], totals["resolved_share"], totals["open_tickets"]), (1, 100, 1))
+
+    def test_overriding_to_resolved_drops_the_ticket_and_is_flagged(self):
+        rep, customer = self.open_call("QB-C104")
+        self.say(rep, customer, "My order never arrived, can I get a refund?")
+        saved = self.wrapup(rep, "resolved").json()
+        self.assertEqual((saved["ticket"], saved["overridden"], saved["reason"]), (None, True, None))
+
+    def test_saving_twice_keeps_the_first_record(self):
+        rep, _ = self.refund_call()
+        first = self.wrapup(rep, "refund_requested").json()
+        second = self.wrapup(rep, "resolved").json()
+        self.assertEqual(second["outcome"], first["outcome"])
+
+    def test_unknown_outcome_is_rejected(self):
+        rep, _ = self.refund_call()
+        self.assertEqual(self.wrapup(rep, "made_up").status_code, 422)
+
+
+class Insights(WrapUpFlow):
+    def test_unresolved_calls_are_explained_by_reason(self):
+        for customer_id in ("QB-C104", "QB-C105"):
+            rep, customer = self.open_call(customer_id)
+            self.say(rep, customer, "My order never arrived, can I get a refund?")
+            self.wrapup(rep, "follow_up")
+        data = self.client.get("/api/insights").json()
+        self.assertEqual(data["totals"]["resolved_share"], 0)
+        self.assertEqual(data["unresolved_reasons"][0], {"label": "Next step not taken on the call", "count": 2, "share": 100})
+
+    def test_empty_history_returns_zeroes_and_no_averages(self):
+        totals = self.client.get("/api/insights").json()["totals"]
+        self.assertEqual((totals["calls"], totals["avg_qa_score"], totals["avg_wrapup_seconds"]), (0, 0, None))
+
+    def test_after_call_work_time_is_measured(self):
+        rep, _ = self.refund_call()
+        self.assertGreaterEqual(self.wrapup(rep, "refund_requested").json()["wrapup_seconds"], 0)
+        self.assertIsNotNone(self.client.get("/api/insights").json()["totals"]["avg_wrapup_seconds"])

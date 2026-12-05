@@ -16,12 +16,14 @@ from pydantic import BaseModel, Field
 
 from .evidence import GoogleEvidence, SampleEvidence
 from .guidance import advise, record_case_action
+from .insights import insights
 from .lookup import keyword_search, lookup
 from .sessions import (
     FirestoreSessions, MemorySessions, append_turn, authorize, complete_lookup, join_session, new_session, now,
     signal_voice, voice_view,
 )
 from .speech import STREAM_SECONDS, stream_captions
+from .wrapup import OUTCOMES, draft, finalize, live_checklist
 
 logger = logging.getLogger(__name__)
 CLOUD = os.getenv("ANUVADH_MODE", "local") == "cloud"
@@ -29,6 +31,7 @@ LANGUAGES = {"kn-IN": "Kannada", "te-IN": "Telugu", "en-IN": "English", "hi-IN":
 MAX_TYPED_TURN_CHARS = 1200
 MAX_SPEECH_TURN_CHARS = 4500
 MAX_SDP_CHARS = 20000
+INSIGHT_CALLS = 200
 # The browser waits 23 seconds for a turn to be saved (web/app/api.js), so the lookup must finish sooner.
 LOOKUP_SECONDS = 18
 CODE_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
@@ -111,6 +114,11 @@ class VoiceSignal(BaseModel):
     sdp: str | None = Field(default=None, max_length=MAX_SDP_CHARS)
 
 
+class WrapUp(BaseModel):
+    outcome: str = Field(max_length=32)
+    notes: str = Field(default="", max_length=1000)
+
+
 class CaseAction(BaseModel):
     kind: Literal["refund", "escalate"]
     order_id: str = Field(max_length=20)
@@ -150,6 +158,7 @@ def snapshot(session, role):
         "lookup": advise(session["lookup"], case_actions),
         "case_actions": case_actions,
         "assist_pending": bool(session.get("pending_lookup")),
+        "checklist": live_checklist(session) if session["turns"] else [],
     }
 
 
@@ -238,6 +247,49 @@ async def add_case_action(code: str, body: CaseAction, authorization: TokenHeade
         return record_case_action(session, code, body, created_at)
 
     return await app.state.sessions.change(code, apply)
+
+
+def require_rep(session, token):
+    if authorize(session, token) != "rep":
+        raise HTTPException(403, "Only support can wrap up a call.")
+
+
+@app.get("/api/calls/{code}/wrapup")
+async def wrapup_draft(code: str, outcome: str | None = None, authorization: TokenHeader = None):
+    """The proposed record for this call (for the chosen outcome, if any). Saved records are returned as saved."""
+    code = validate_code(code)
+    session = await app.state.sessions.get(code)
+    require_rep(session, bearer(authorization))
+    if session.get("wrapup"):
+        return {**session["wrapup"], "saved": True}
+    customer = await app.state.evidence.customer(session["customer_id"])
+    return {**draft(session, code, customer, now().isoformat(), outcome), "saved": False, "outcomes": OUTCOMES}
+
+
+@app.post("/api/calls/{code}/wrapup")
+async def save_wrapup(code: str, body: WrapUp, authorization: TokenHeader = None):
+    code = validate_code(code)
+    token = bearer(authorization)
+    session = await app.state.sessions.get(code)
+    require_rep(session, token)
+    customer = await app.state.evidence.customer(session["customer_id"])
+    ended_at = now().isoformat()
+
+    def apply(session):
+        require_rep(session, token)
+        return finalize(session, code, customer, ended_at, body.outcome, body.notes)
+
+    record = await app.state.sessions.change(code, apply)
+    await app.state.sessions.save_history(record)
+    return {**record, "saved": True}
+
+
+@app.get("/api/insights")
+async def call_insights(support_key: Annotated[str | None, Header(alias="X-Support-Key")] = None):
+    expected = app.state.support_key
+    if expected is not None and not secrets.compare_digest((support_key or "").encode(), expected.encode()):
+        raise HTTPException(403, "Enter the support access key to see insights.")
+    return insights(await app.state.sessions.recent_history(INSIGHT_CALLS))
 
 
 @app.post("/api/calls/{code}/voice")

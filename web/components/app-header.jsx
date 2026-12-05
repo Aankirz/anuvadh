@@ -8,12 +8,16 @@ export function Mark({ className = 'h-4' }) {
   </svg>;
 }
 
-export function AppHeader({ section, mode, children }) {
+/** Top bar. The customer screen passes no nav: customers only see their call. */
+export function AppHeader({ section, mode, children, nav = true }) {
   return <header className="sticky top-0 z-20 border-b bg-background/85 backdrop-blur supports-[backdrop-filter]:bg-background/70">
     <div className="flex h-14 items-center gap-3 px-4 sm:px-6">
       <div className="flex items-center gap-2 font-semibold tracking-tight"><Mark /> Anuvadh</div>
-      <span className="text-border" aria-hidden="true">/</span>
-      <span className="truncate text-sm text-muted-foreground">{section}</span>
+      {nav ? <nav aria-label="Main" className="ml-2 flex items-center gap-1 text-sm">
+        {[['Support desk', '/support/'], ['Insights', '/insights/']].map(([label, href]) =>
+          <a key={href} href={href} aria-current={section === label ? 'page' : undefined}
+            className="rounded-md px-2.5 py-1 text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-[current=page]:bg-accent aria-[current=page]:text-foreground">{label}</a>)}
+      </nav> : <span className="text-sm text-muted-foreground">{section}</span>}
       <div className="ml-auto flex items-center gap-2">
         {children}
         {mode && <span className="hidden items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs text-muted-foreground sm:inline-flex">

@@ -1,7 +1,7 @@
 'use client';
 
-import { useState } from 'react';
-import { Check, Copy, LoaderCircle, LogOut } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Check, ClipboardCheck, Copy, LoaderCircle, LogOut } from 'lucide-react';
 import { AgentOrb } from '@/components/agent-orb';
 import { AppHeader } from '@/components/app-header';
 import { Button } from '@/components/ui/button';
@@ -15,12 +15,13 @@ import { AgentPanel } from './agent-panel';
 import { CallButtons, CallStatus, LanguageSelect, isOnCall } from './call-controls';
 import { Composer, Transcript } from './conversation';
 import { LoadingScreen, ServerError } from './screen-states';
+import { WrapUp } from './wrap-up';
 
 function initials(name) {
   return name.split(' ').map(part => part[0]).slice(0, 2).join('');
 }
 
-function StartCall({ config, onEnter, ended }) {
+function StartCall({ config, onEnter, ended, saved }) {
   const [selected, setSelected] = useState('');
   const [supportKey, setSupportKey] = useState('');
   const [busy, setBusy] = useState(false);
@@ -65,6 +66,9 @@ function StartCall({ config, onEnter, ended }) {
       </div>}
       <Button size="lg" disabled={busy || !customer}>{busy && <LoaderCircle className="animate-spin" />}Open call</Button>
       {error && <p className="text-sm text-destructive" role="alert">{error}</p>}
+      {saved && !error && <p className="flex items-center gap-2 text-sm text-success" role="status">
+        <ClipboardCheck className="size-4" />Call saved{saved.ticket ? ` · ticket ${saved.ticket.id} sent to ${saved.ticket.team}` : ''}.
+      </p>}
     </form>
     <div className="relative hidden aspect-square w-full max-w-md justify-self-center md:block" aria-hidden="true">
       <AgentOrb state="idle" className="size-full" />
@@ -100,7 +104,7 @@ function CopyLink({ code }) {
   </Tooltip>;
 }
 
-function CallBar({ session }) {
+function CallBar({ session, wrapping, onWrapUp }) {
   const { config, desk, voice, captions, language, setLanguage, leave } = session;
   const { call, state } = desk;
   return <div className="flex flex-wrap items-center gap-x-6 gap-y-3 border-b px-4 py-3 sm:px-6">
@@ -116,6 +120,8 @@ function CallBar({ session }) {
       <label className="sr-only" htmlFor="rep-language">You speak</label>
       <LanguageSelect id="rep-language" value={language} onChange={setLanguage} languages={config.languages} />
       <CallButtons voice={voice} role="rep" canCall={state?.customer_joined} />
+      {!isOnCall(voice) && !wrapping && state?.turns.length > 0 &&
+        <Button size="sm" variant="outline" onClick={onWrapUp}><ClipboardCheck />Wrap up</Button>}
       <Tooltip>
         <TooltipTrigger asChild><Button variant="ghost" size="icon-sm" aria-label="Leave call" onClick={() => leave()}><LogOut /></Button></TooltipTrigger>
         <TooltipContent>Leave call</TooltipContent>
@@ -127,14 +133,19 @@ function CallBar({ session }) {
   </div>;
 }
 
-function Desk({ session }) {
+function Desk({ session, onSaved }) {
   const { config, desk, voice, captions, language } = session;
   const onCall = isOnCall(voice);
+  const [wrapping, setWrapping] = useState(false);
+  // After-call work starts as soon as a call with a conversation ends.
+  useEffect(() => {
+    if (voice.stage === 'ended' && desk.state?.turns.length) setWrapping(true);
+  }, [voice.stage, desk.state?.turns.length]);
   const emptyText = config.mode === 'cloud'
     ? 'Call the customer. Their words appear here as live captions.'
     : 'Local demo: captions need Google Cloud. The customer can type from their screen.';
   return <div className="flex min-h-0 w-full flex-1 flex-col">
-    <CallBar session={session} />
+    <CallBar session={session} wrapping={wrapping} onWrapUp={() => setWrapping(true)} />
     <div className="grid min-h-0 flex-1 lg:grid-cols-[minmax(0,1fr)_minmax(360px,0.9fr)]">
       <section aria-label="Conversation" className="flex min-h-[420px] flex-col lg:min-h-0 lg:border-r">
         <Transcript className="flex-1" turns={desk.state?.turns} viewer="rep" languages={config.languages}
@@ -144,8 +155,10 @@ function Desk({ session }) {
             placeholder="Type a reply to the customer" onSent={desk.refresh} />
         </div>
       </section>
-      <AgentPanel className="border-t lg:border-t-0" call={desk.call} mode={config.mode} state={desk.state} onCall={onCall}
-        streams={[voice.stream, voice.remoteStream]} onRecorded={desk.refresh} />
+      {wrapping
+        ? <WrapUp className="border-t bg-surface lg:border-t-0" call={desk.call} onBack={() => setWrapping(false)} onSaved={onSaved} />
+        : <AgentPanel className="border-t lg:border-t-0" call={desk.call} mode={config.mode} state={desk.state} onCall={onCall}
+          streams={[voice.stream, voice.remoteStream]} onRecorded={desk.refresh} />}
     </div>
   </div>;
 }
@@ -153,12 +166,13 @@ function Desk({ session }) {
 export default function RepDesk() {
   const session = useCallSession('rep');
   const { config, configError, retryConfig, desk, voice } = session;
+  const [saved, setSaved] = useState(null);
   return <div className="flex h-dvh flex-col">
     <audio ref={voice.audio} autoPlay />
     <AppHeader section="Support desk" mode={config?.mode} />
     {configError ? <ServerError message={configError} onRetry={retryConfig} />
       : !config ? <LoadingScreen />
-        : !desk.call ? <StartCall config={config} onEnter={desk.enter} ended={desk.ended} />
-          : <Desk session={session} />}
+        : !desk.call ? <StartCall config={config} onEnter={data => { setSaved(null); desk.enter(data); }} ended={desk.ended} saved={saved} />
+          : <Desk session={session} onSaved={record => { setSaved(record); session.leave(); }} />}
   </div>;
 }

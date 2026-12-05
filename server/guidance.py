@@ -22,7 +22,7 @@ STEPS = {
     ),
     Intent.CHECK_REFUND: (
         "Verify the missing delivery and payment before discussing a refund.",
-        "I’ll check the delivery and payment details, then let you know what refund options are available.",
+        "I’m sorry about this. I’ll check the delivery and payment details, then let you know what refund options are available.",
     ),
     Intent.CHECK_DELIVERY: (
         "Confirm where the order should have been left and check the delivery record.",
@@ -34,7 +34,7 @@ STEPS = {
     ),
     Intent.REVIEW_ESCALATION: (
         "Escalate this case to a supervisor under the QuickBite policy.",
-        "I’ll escalate this to a supervisor for review and let you know when there’s an update.",
+        "I’m sorry about this. I’ll escalate this to a supervisor for review and let you know when there’s an update.",
     ),
 }
 UNAVAILABLE_REFUND = "Refund eligibility is unavailable. Check again before quoting a refund."
@@ -162,7 +162,7 @@ def refund_step(view, order, policies, existing):
     return step(
         order, "Verify the missing delivery and payment, then select Initiate refund. "
         "A refund request has not been recorded.",
-        "I’ll verify the delivery and payment, then submit the refund request. "
+        "I’m sorry about this. I’ll verify the delivery and payment, then submit the refund request. "
         "I don’t have a confirmed payment date yet.",
         "refund",
     )
@@ -171,7 +171,7 @@ def refund_step(view, order, policies, existing):
 def supervisor_refund(order, reason):
     return step(
         order, f"Escalate for supervisor review. {reason}",
-        "I’ll send your refund request to a supervisor for review and share an update once there’s a decision.",
+        "I’m sorry about this. I’ll send your refund request to a supervisor for review and share an update once there’s a decision.",
         "escalate",
     )
 

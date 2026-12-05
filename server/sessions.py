@@ -88,6 +88,10 @@ def complete_lookup(session, turn_id, result):
     if holds_card(session["lookup"]) and result["status"] == "error":
         return
     session["lookup"] = {"turn_id": turn_id, **result}
+    intent = result.get("intent")
+    intents = session.setdefault("intents", [])
+    if intent and intent not in intents:
+        intents.append(intent)
 
 
 def signal_voice(session, token, kind, sdp=None):
@@ -113,10 +117,22 @@ def voice_view(session, role):
     return {key: value for key, value in voice.items() if key in visible}
 
 
+MAX_HISTORY = 500
+
+
 class MemorySessions:
     def __init__(self):
         self.sessions = {}
+        self.history = []
         self.lock = asyncio.Lock()
+
+    async def save_history(self, record):
+        async with self.lock:
+            self.history = [record] + [item for item in self.history if item["code"] != record["code"]][:MAX_HISTORY - 1]
+
+    async def recent_history(self, limit):
+        async with self.lock:
+            return copy.deepcopy(self.history[:limit])
 
     async def create(self, code, session):
         async with self.lock:
@@ -146,6 +162,14 @@ class FirestoreSessions:
         self.firestore = firestore
         self.client = firestore.AsyncClient(project=project)
         self.collection = self.client.collection("anuvadh_calls")
+        self.history = self.client.collection("anuvadh_call_history")
+
+    async def save_history(self, record):
+        await self.history.document(record["code"]).set(record, timeout=5)
+
+    async def recent_history(self, limit):
+        query = self.history.order_by("saved_at", direction=self.firestore.Query.DESCENDING).limit(limit)
+        return [snapshot.to_dict() async for snapshot in query.stream(timeout=10)]
 
     async def create(self, code, session):
         from google.api_core.exceptions import AlreadyExists

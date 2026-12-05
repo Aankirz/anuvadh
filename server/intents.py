@@ -28,7 +28,7 @@ DECLINED_REFUND = (
     "refund नहीं", "रिफंड नहीं", "रिफंड नहीं चाहिए", "don't want a refund", "do not want a refund",
     "no refund", "ಮರುಪಾವತಿ ಬೇಡ", "రీఫండ్ వద్దు",
 )
-REFUND_WORDS = ("refund", "रिफंड", "ಮರುಪಾವತಿ", "రీఫండ్")
+REFUND_WORDS = ("refund", "money back", "paisa wapas", "पैसे वापस", "रिफंड", "ಮರುಪಾವತಿ", "రీఫండ్")
 ESCALATION_WORDS = ("escalat", "supervisor", "सुपरवाइजर", "सुपरवाइज़र", "एस्केलेट")
 TIMING_WORDS = ("when", "how long", "how many days", "कब", "kab", "ಯಾವಾಗ", "ఎప్పుడు")
 ORDER_NUMBER_QUESTION = re.compile(

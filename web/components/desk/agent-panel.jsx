@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { ChevronRight, CornerDownLeft, FileText, LoaderCircle, Package, ShieldAlert, UserRound } from 'lucide-react';
+import { ChevronRight, Circle, CircleCheck, CornerDownLeft, FileText, LoaderCircle, Package, ShieldAlert, UserRound } from 'lucide-react';
 import { AgentOrb } from '@/components/agent-orb';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -184,6 +184,28 @@ function Thinking() {
 }
 
 /** The agent beside the call: its state, the next step, case actions and the facts behind them. */
+/** Live call checklist: the same checks QA runs after the call, so the rep can close gaps now. */
+function Checklist({ items }) {
+  if (!items?.length) return null;
+  const done = items.filter(item => item.passed).length;
+  const next = items.find(item => !item.passed);
+  return <section aria-labelledby="checklist-title" className="flex flex-col gap-3">
+    <div className="flex items-baseline justify-between">
+      <h3 id="checklist-title" className="text-xs font-medium uppercase tracking-wider text-muted-foreground">Call checklist</h3>
+      <span className="font-mono text-xs tabular-nums text-muted-foreground">{done}/{items.length}</span>
+    </div>
+    <ul className="grid grid-cols-1 gap-x-4 gap-y-2 text-sm sm:grid-cols-2">
+      {items.map(item => <li key={item.key} className="flex items-center gap-2">
+        {item.passed
+          ? <CircleCheck className="size-4 shrink-0 text-success" aria-label="Done" />
+          : <Circle className="size-4 shrink-0 text-muted-foreground/60" aria-label="To do" />}
+        <span className={item.passed ? 'text-muted-foreground line-through decoration-muted-foreground/40' : ''}>{item.label}</span>
+      </li>)}
+    </ul>
+    {next?.tip && <p className="rounded-lg bg-muted px-3 py-2 text-sm text-muted-foreground"><span className="font-medium text-foreground">Next: </span>{next.tip}</p>}
+  </section>;
+}
+
 export function AgentPanel({ call, mode, state, onCall, streams, onRecorded, className }) {
   const lookup = state?.lookup;
   const pending = state?.assist_pending;
@@ -197,6 +219,7 @@ export function AgentPanel({ call, mode, state, onCall, streams, onRecorded, cla
       {note && <p className="text-sm text-muted-foreground">{note}</p>}
       {ready && <NextStep lookup={lookup} state={orbState} />}
       <CaseActions lookup={lookup} call={call} pending={pending} records={state?.case_actions} onRecorded={onRecorded} />
+      <Checklist items={state?.checklist} />
       <Evidence items={lookup?.evidence} />
       {orbState === 'idle' && !lookup?.evidence?.length && <ol className="flex flex-col gap-3 text-sm text-muted-foreground">
         {['Call the customer, or wait for them to type.', 'The agent listens and fetches their order and the matching policy.', 'Follow the recommended action and record it here.'].map((step, index) =>

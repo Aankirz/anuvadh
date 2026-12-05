@@ -132,7 +132,7 @@ export default function CustomerCall() {
   const { config, configError, retryConfig, desk, voice } = session;
   return <div className="flex h-dvh flex-col">
     <audio ref={voice.audio} autoPlay />
-    <AppHeader section="Customer call" />
+    <AppHeader section="QuickBite Support" nav={false} />
     {configError ? <ServerError message={configError} onRetry={retryConfig} />
       : !config ? <LoadingScreen />
         : !desk.call ? <JoinCall config={config} onEnter={desk.enter} ended={desk.ended} />
