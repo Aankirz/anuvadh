@@ -177,7 +177,7 @@ async def config():
 async def create_call(body: CreateCall):
     expected = app.state.support_key
     if expected is not None and not secrets.compare_digest(body.support_key.encode(), expected.encode()):
-        raise HTTPException(403, "The support access key is incorrect.")
+        raise HTTPException(403, "Enter the support access key." if not body.support_key else "The support access key is incorrect.")
     customer = await app.state.evidence.customer(body.customer_id)
     if customer is None:
         raise HTTPException(404, "Select a demo customer.")

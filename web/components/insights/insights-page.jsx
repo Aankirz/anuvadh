@@ -10,9 +10,9 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { QaChecks, ScoreRing, TicketCard, formatDuration } from '@/components/desk/wrap-up';
 import { request } from '@/lib/api';
 import { cn } from '@/lib/utils';
+import { saveSupportKey, savedSupportKey } from '@/lib/support-key';
 
 const REFRESH_MS = 10000;
-const KEY_STORAGE = 'anuvadh-support-key';
 const OUTCOME_TONE = {
   resolved: 'bg-success', refund_requested: 'bg-info', escalated: 'bg-warning', follow_up: 'bg-destructive', no_conversation: 'bg-muted-foreground/40',
 };
@@ -224,11 +224,11 @@ function Dashboard({ data, onRefresh }) {
 
 export default function InsightsPage() {
   const [supportKey, setSupportKey] = useState(null);
-  useEffect(() => setSupportKey(sessionStorage.getItem(KEY_STORAGE) ?? ''), []);
+  useEffect(() => setSupportKey(savedSupportKey()), []);
   const { data, error, reload } = useInsights(supportKey);
 
   function useKey(key) {
-    sessionStorage.setItem(KEY_STORAGE, key);
+    saveSupportKey(key);
     setSupportKey(key);
   }
 
