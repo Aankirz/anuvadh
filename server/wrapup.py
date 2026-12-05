@@ -9,7 +9,7 @@ from datetime import datetime
 from fastapi import HTTPException
 
 from .food_safety import food_safety_context
-from .intents import ESCALATION_WORDS, REFUND_INTENTS, Intent
+from .intents import DECLINED_REFUND, ESCALATION_WORDS, REFUND_INTENTS, Intent
 
 OUTCOMES = {
     "resolved": "Resolved on the call",
@@ -128,14 +128,20 @@ def check(key, label, passed, tip, weight=1):
     return {"key": key, "label": label, "passed": bool(passed), "tip": None if passed else tip, "weight": weight}
 
 
+def customer_withdrew(session):
+    latest = session.get("lookup", {}).get("intent")
+    declined = any(phrase in turn["text"].casefold() for turn in session["turns"] if turn["speaker"] == "customer"
+                   for phrase in DECLINED_REFUND)
+    return declined or latest in {Intent.WITHDRAW_ESCALATION, Intent.FOOD_SAFETY_RETRACTED}
+
+
 def scorecard(session, intent, live=False):
     """Rule-based QA on every call (not a sample). Each failed check comes with a coaching tip."""
     rep_turns = [turn for turn in session["turns"] if turn["speaker"] == "rep"]
     rep_text = " ".join(turn["text"] for turn in rep_turns)
     actions = session.get("case_actions", [])
-    # Judged on where the call ended: a refund the customer later withdrew needs no action.
-    latest = session.get("lookup", {}).get("intent")
-    needed_action = intent in ACTION_INTENTS and latest in ACTION_INTENTS
+    # A request the customer later withdrew needs no action; a closing "okay, thanks" does not withdraw it.
+    needed_action = intent in ACTION_INTENTS and not customer_withdrew(session)
     gaps = reply_gaps(session["turns"])
     checks = [
         check("greeting", "Opened the call warmly", rep_turns and GREETING.search(rep_turns[0]["text"]),
@@ -180,7 +186,7 @@ def ticket_for(code, intent, outcome, session, summary):
 
 def order_ids(session):
     evidence = session.get("lookup", {}).get("evidence", [])
-    return {item["data"]["id"] for item in evidence if item["kind"] == "order"}
+    return set(session.get("orders", [])) | {item["data"]["id"] for item in evidence if item["kind"] == "order"}
 
 
 def summarize(customer, intent, outcome, session):
