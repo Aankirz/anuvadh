@@ -339,3 +339,17 @@ class ProductionMatrixFindings(WrapUpFlow):
         self.assertEqual(keyword_intent("QB-4410 never came, refund"), "CHECK_REFUND")
         self.assertTrue(all(is_pleasantry(text) for text in ("Hello", "Okay thanks.", "धन्यवाद")))
         self.assertFalse(is_pleasantry("Okay, where is my order?"))
+
+
+class OrderCorrection(WrapUpFlow):
+    def test_a_corrected_order_number_replaces_the_slip(self):
+        rep, customer = self.open_call("QB-C101")
+        self.say(rep, customer, "QB-1042 never arrived, refund please")
+        self.say(rep, customer, "Sorry, I meant QB-0936")
+        self.assertEqual(self.wrapup(rep).json()["ticket"]["orders"], ["QB-0936"])
+
+    def test_two_real_complaints_keep_both_orders(self):
+        rep, customer = self.open_call("QB-C101")
+        self.say(rep, customer, "QB-1042 never arrived, refund please")
+        self.say(rep, customer, "Also QB-0936 never arrived, refund that too")
+        self.assertEqual(self.wrapup(rep).json()["ticket"]["orders"], ["QB-0936", "QB-1042"])
