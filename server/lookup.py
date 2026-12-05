@@ -47,6 +47,15 @@ def mentioned_order(turns):
 
 
 async def lookup(store, fallback, customer_id, turns):
+    """Evidence for the latest turn; an order number not on this customer's account is named, never fetched."""
+    result = await find_evidence(store, fallback, customer_id, turns)
+    requested = last_order_id(turns[-1]["text"])
+    if result.get("missing_order") and requested:
+        return {**result, "unknown_order": requested}
+    return result
+
+
+async def find_evidence(store, fallback, customer_id, turns):
     report_index, signal = food_safety_context(turns)
     if report_index is not None:
         return await food_safety_lookup(store, customer_id, turns, report_index)

@@ -45,6 +45,9 @@ def advise(lookup, case_actions):
         return {key: lookup[key] for key in ("status", "turn_id") if key in lookup}
     evidence = sorted(lookup["evidence"], key=lambda item: EVIDENCE_ORDER[item["kind"]])
     intent, suggestion, reply = next_step(evidence, lookup["missing_order"], lookup["intent"])
+    if intent == Intent.CONFIRM_ORDER and (unknown := lookup.get("unknown_order")):
+        suggestion = f"Order {unknown} is not on this customer's account. Confirm the order number."
+        reply = f"I can't find order {unknown} on your account. Could you check the order number?"
     view = {
         "turn_id": lookup.get("turn_id"), "status": "ready", "evidence": evidence, "intent": intent,
         "suggestion": suggestion, "reply_draft": reply if suggestion else None, "available_actions": [],

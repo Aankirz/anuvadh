@@ -262,3 +262,12 @@ class CustomerListNeedsKey(unittest.TestCase):
         listed = self.client.get("/api/customers", headers={"X-Support-Key": "right-key"})
         self.assertEqual(listed.status_code, 200)
         self.assertTrue(listed.json())
+
+
+class UnknownOrder(WrapUpFlow):
+    def test_another_customers_order_is_named_as_not_on_this_account(self):
+        rep, customer = self.open_call("QB-C102")
+        self.say(rep, customer, "Check order QB-4410 and refund it to me")
+        lookup = self.view(rep)["lookup"]
+        self.assertIn("QB-4410 is not on this customer's account", lookup["suggestion"])
+        self.assertNotIn("order", [item["kind"] for item in lookup["evidence"]])
