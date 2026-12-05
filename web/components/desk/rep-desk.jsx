@@ -31,27 +31,40 @@ function CustomerInitials({ name }) {
 function StartCall({ config, onEnter, ended, saved }) {
   const [selected, setSelected] = useState('');
   const [supportKey, setSupportKey] = useState('');
-  // A key that worked once is remembered in this browser, so reps enter it only once.
-  const [keySaved, setKeySaved] = useState(false);
-  useEffect(() => {
-    const key = savedSupportKey();
-    setSupportKey(key);
-    setKeySaved(Boolean(key));
-  }, []);
+  // Customer names are only listed once the support key is accepted; a working key is remembered in this browser.
+  const [customers, setCustomers] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(ended);
-  const customer = selected || config.customers[0]?.id || '';
-  const current = config.customers.find(row => row.id === customer);
+  const needsKey = config.mode === 'cloud';
+  const customer = selected || customers?.[0]?.id || '';
+  const current = customers?.find(row => row.id === customer);
   const details = row => [row.city, config.languages[row.language] ?? row.language, row.tier].join(' · ');
+
+  async function unlock(key) {
+    setBusy(true);
+    try {
+      setCustomers(await request('/customers', { supportKey: key }));
+      if (needsKey) saveSupportKey(key);
+      setSupportKey(key);
+    } catch (problem) {
+      if (problem.status === 403) forgetSupportKey();
+      setError(problem.message);
+    }
+    setBusy(false);
+  }
+
+  useEffect(() => {
+    const key = savedSupportKey();
+    if (key || !needsKey) unlock(key);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps -- load once on mount
 
   async function submit(event) {
     event.preventDefault();
-    setBusy(true);
     setError('');
+    if (!customers) return unlock(supportKey);
+    setBusy(true);
     try {
-      const call = await request('/calls', { body: { customer_id: customer, support_key: supportKey } });
-      if (config.mode === 'cloud') saveSupportKey(supportKey);
-      onEnter(call);
+      onEnter(await request('/calls', { body: { customer_id: customer, support_key: supportKey } }));
     } catch (problem) {
       if (problem.status === 403) forgetKey();
       setError(problem.message);
@@ -62,8 +75,10 @@ function StartCall({ config, onEnter, ended, saved }) {
   function forgetKey() {
     forgetSupportKey();
     setSupportKey('');
-    setKeySaved(false);
+    setCustomers(null);
   }
+
+  const locked = needsKey && !customers;
 
   return <main className="mx-auto grid w-full max-w-5xl flex-1 items-center gap-12 px-4 py-12 sm:px-6 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
     <form onSubmit={submit} className="flex max-w-sm flex-col gap-6">
@@ -71,42 +86,45 @@ function StartCall({ config, onEnter, ended, saved }) {
         <h1 className="text-3xl font-semibold tracking-tight">Start a support call</h1>
         <p className="text-muted-foreground text-pretty">Pick the customer. The agent loads their orders and your policies as you talk.</p>
       </div>
-      <div className="flex flex-col gap-2">
-        <Label htmlFor="customer">Customer</Label>
-        <Select value={customer} onValueChange={setSelected}>
-          {/* Closed: one calm row. The value is rendered by hand because the trigger clamps to one line. */}
-          <SelectTrigger id="customer" className="h-12 w-full gap-3 pl-2.5">
-            <SelectValue placeholder="No customers found" className="min-w-0 flex-1">
-              {current && <span className="flex min-w-0 flex-1 items-center gap-3">
-                <CustomerInitials name={current.name} />
-                <span className="truncate font-medium text-foreground">{current.name}</span>
-                <span className="truncate text-xs text-muted-foreground">{details(current)}</span>
-              </span>}
-            </SelectValue>
-          </SelectTrigger>
-          <SelectContent position="popper" sideOffset={6}>
-            {config.customers.map(row => <SelectItem key={row.id} value={row.id} className="py-2 pl-2">
-              <span className="flex items-center gap-3">
-                <CustomerInitials name={row.name} />
-                <span className="flex flex-col gap-0.5 leading-tight">
-                  <span className="font-medium">{row.name}</span>
-                  <span className="text-xs text-muted-foreground">{details(row)}</span>
-                </span>
-              </span>
-            </SelectItem>)}
-          </SelectContent>
-        </Select>
-      </div>
-      {config.mode === 'cloud' && (keySaved
-        ? <p className="flex items-center gap-2 text-sm text-muted-foreground">
-          <KeyRound className="size-4" />Support access key saved on this browser.
-          <Button type="button" variant="link" size="sm" className="h-auto px-0" onClick={forgetKey}>Forget</Button>
-        </p>
-        : <div className="flex flex-col gap-2">
+      {locked
+        ? <div className="flex flex-col gap-2">
           <Label htmlFor="support-key">Support access key</Label>
-          <Input id="support-key" type="password" autoComplete="off" required value={supportKey} onChange={event => setSupportKey(event.target.value)} />
-        </div>)}
-      <Button size="lg" disabled={busy || !customer}>{busy && <LoaderCircle className="animate-spin" />}Open call</Button>
+          <Input id="support-key" type="password" autoComplete="off" required autoFocus value={supportKey}
+            onChange={event => setSupportKey(event.target.value)} />
+        </div>
+        : <>
+          <div className="flex flex-col gap-2">
+            <Label htmlFor="customer">Customer</Label>
+            <Select value={customer} onValueChange={setSelected}>
+              {/* Closed: one calm row. The value is rendered by hand because the trigger clamps to one line. */}
+              <SelectTrigger id="customer" className="h-12 w-full gap-3 pl-2.5">
+                <SelectValue placeholder="No customers found" className="min-w-0 flex-1">
+                  {current && <span className="flex min-w-0 flex-1 items-center gap-3">
+                    <CustomerInitials name={current.name} />
+                    <span className="truncate font-medium text-foreground">{current.name}</span>
+                    <span className="truncate text-xs text-muted-foreground">{details(current)}</span>
+                  </span>}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectContent position="popper" sideOffset={6}>
+                {(customers ?? []).map(row => <SelectItem key={row.id} value={row.id} className="py-2 pl-2">
+                  <span className="flex items-center gap-3">
+                    <CustomerInitials name={row.name} />
+                    <span className="flex flex-col gap-0.5 leading-tight">
+                      <span className="font-medium">{row.name}</span>
+                      <span className="text-xs text-muted-foreground">{details(row)}</span>
+                    </span>
+                  </span>
+                </SelectItem>)}
+              </SelectContent>
+            </Select>
+          </div>
+          {needsKey && <p className="flex items-center gap-2 text-sm text-muted-foreground">
+            <KeyRound className="size-4" />Support access key saved on this browser.
+            <Button type="button" variant="link" size="sm" className="h-auto px-0" onClick={forgetKey}>Forget</Button>
+          </p>}
+        </>}
+      <Button size="lg" disabled={busy || (!locked && !customer)}>{busy && <LoaderCircle className="animate-spin" />}{locked ? 'Continue' : 'Open call'}</Button>
       {error && <p className="text-sm text-destructive" role="alert">{error}</p>}
       {saved && !error && <p className="flex items-center gap-2 text-sm text-success" role="status">
         <ClipboardCheck className="size-4" />Call saved{saved.ticket ? ` · ticket ${saved.ticket.id} sent to ${saved.ticket.team}` : ''}.

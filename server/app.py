@@ -175,7 +175,6 @@ def snapshot(session, role):
 async def config():
     return {
         "mode": app.state.mode,
-        "customers": await app.state.evidence.customers(),
         "languages": LANGUAGES,
         "max_turn_chars": MAX_TYPED_TURN_CHARS,
         "code_length": CODE_LENGTH,
@@ -295,11 +294,25 @@ async def save_wrapup(code: str, body: WrapUp, authorization: TokenHeader = None
     return {**record, "saved": True, "outcomes": OUTCOMES}
 
 
-@app.get("/api/insights")
-async def call_insights(support_key: Annotated[str | None, Header(alias="X-Support-Key")] = None):
+SupportKeyHeader = Annotated[str | None, Header(alias="X-Support-Key")]
+
+
+def require_support_key(support_key, message):
     expected = app.state.support_key
     if expected is not None and not secrets.compare_digest((support_key or "").encode(), expected.encode()):
-        raise HTTPException(403, "Enter the support access key to see insights.")
+        raise HTTPException(403, "The support access key is incorrect." if support_key else message)
+
+
+@app.get("/api/customers")
+async def list_customers(support_key: SupportKeyHeader = None):
+    """Customer names are personal data, so only reps with the support key may list them."""
+    require_support_key(support_key, "Enter the support access key.")
+    return await app.state.evidence.customers()
+
+
+@app.get("/api/insights")
+async def call_insights(support_key: SupportKeyHeader = None):
+    require_support_key(support_key, "Enter the support access key to see insights.")
     return insights(await app.state.sessions.recent_history(INSIGHT_CALLS))
 
 
