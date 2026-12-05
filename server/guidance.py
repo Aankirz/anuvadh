@@ -128,7 +128,13 @@ def case_step(view, case_actions):
     if intent in REFUND_INTENTS:
         return refund_step(view, order, policies, existing)
     if intent in {Intent.REVIEW_ESCALATION, Intent.FOOD_SAFETY}:
-        if record := existing.get("escalate"):
+        record = existing.get("escalate")
+        # A case opened for a refund does not cover a later food-safety report.
+        if record and intent == Intent.FOOD_SAFETY and record.get("intent") != Intent.FOOD_SAFETY:
+            return step(order, f"Food safety: add this report to open case {record['id']} and flag it urgent.",
+                        f"I'm sorry. I'm adding this food-safety concern to your case {record['id']} "
+                        "and flagging it as urgent for the supervisor.")
+        if record:
             return step(order, "The supervisor case is already open.",
                         f"Your case {record['id']} is with a supervisor for review.")
         can_escalate = policies & {"escalation", "food-safety"}
@@ -220,6 +226,7 @@ def record_case_action(session, code, body, at):
         "kind": body.kind,
         "order_id": action["order_id"],
         "status": "pending_review" if refund else "open",
+        "intent": view["intent"],
         "at": at,
         **({"amount_inr": action["amount_inr"]} if refund else {}),
     }

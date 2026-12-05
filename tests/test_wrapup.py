@@ -189,3 +189,14 @@ class CodexReviewFixes(WrapUpFlow):
         reopened = self.wrapup(rep).json()
         self.assertTrue(reopened["saved"])
         self.assertIn("resolved", reopened["outcomes"])
+
+
+class FoodSafetyAfterEscalation(WrapUpFlow):
+    def test_food_safety_on_an_open_case_is_called_out(self):
+        rep, customer = self.open_call("QB-C104")
+        self.say(rep, customer, "My order QB-4410 never arrived. I want my money back.")
+        lookup = self.view(rep)["lookup"]
+        self.client.post(f"/api/calls/{rep['code']}/actions", headers=self.auth(rep), json={
+            "kind": "escalate", "order_id": "QB-4410", "turn_id": lookup["turn_id"]})
+        self.say(rep, customer, "There was a cockroach in my paneer thali, order QB-4410")
+        self.assertIn("Food safety", self.view(rep)["lookup"]["suggestion"])
