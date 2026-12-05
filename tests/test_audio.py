@@ -47,6 +47,29 @@ class AudioTransport(unittest.TestCase):
         self.assertEqual(state["turns"][0]["text"], "Order missing")
         self.assertEqual(state["lookup"]["status"], "ready")
 
+    def test_saves_voice_transcript_longer_than_the_typed_turn_limit(self):
+        transcript = "Mera order status please. " * 55 + "Check the delivery time."
+        self.assertGreater(len(transcript), 1200)
+
+        async def stub_transcribe(socket, language, rate):
+            await socket.receive_text()
+            return transcript
+
+        with patch("server.app.CLOUD", True), patch(
+            "server.app.transcribe", side_effect=stub_transcribe,
+        ), patch("server.app.gemini_lookup", side_effect=demo_lookup):
+            with self.client.websocket_connect(self.path) as socket:
+                self.start(socket, self.customer["token"])
+                self.assertEqual(socket.receive_json()["type"], "ready")
+                socket.send_text("stop")
+                self.assertEqual(socket.receive_json()["type"], "saved")
+                self.assertEqual(socket.receive()["type"], "websocket.close")
+        state = self.client.get(
+            f"/api/calls/{self.rep['code']}",
+            headers={"Authorization": f"Bearer {self.rep['token']}"},
+        ).json()
+        self.assertEqual(state["turns"][0]["text"], transcript)
+
     def test_unauthorized_socket_never_starts_transcription(self):
         with patch("server.app.CLOUD", True), patch("server.app.transcribe") as transcribe:
             with self.client.websocket_connect(self.path) as socket:

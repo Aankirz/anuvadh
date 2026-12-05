@@ -68,6 +68,13 @@ class Turn(BaseModel):
     speaker: str | None = None
 
 
+MAX_SPEECH_TEXT_LENGTH = 4500
+
+
+class SpeechTurn(Turn):
+    text: str = Field(min_length=1, max_length=MAX_SPEECH_TEXT_LENGTH)
+
+
 class CaseAction(BaseModel):
     kind: Literal["refund", "escalate"]
     order_id: str = Field(max_length=20)
@@ -194,11 +201,13 @@ async def audio(socket: WebSocket, code: str):
             raise HTTPException(422, "Choose a supported language and microphone sample rate.")
         turn_id = UUID(start["id"])
         await socket.send_json({"type": "ready", "speaker": role, "max_seconds": MAX_AUDIO_SECONDS})
-        async with asyncio.timeout(MAX_AUDIO_SECONDS + 20):
+        async with asyncio.timeout(MAX_AUDIO_SECONDS + 30):
             text = await transcribe(socket, language, rate)
         if not text:
             raise HTTPException(422, "No speech was detected. Try again or type a turn.")
-        turn, lookup = await record_turn(code, token, Turn(id=turn_id, language=language, text=text[:1200]))
+        if len(text) > MAX_SPEECH_TEXT_LENGTH:
+            raise HTTPException(422, "The transcript is too long. Record a shorter turn and try again.")
+        turn, lookup = await record_turn(code, token, SpeechTurn(id=turn_id, language=language, text=text))
         try:
             await socket.send_json({"type": "saved"})
         finally:

@@ -94,7 +94,7 @@ export function useMicrophone(call, language, onSaved) {
         recording.stopSent = true;
         socket.send('stop');
         release(recording);
-        recording.timer = setTimeout(() => finish('Couldn’t save the recording. You can still use any text it captured.'), 18000);
+        recording.timer = setTimeout(() => finish('Couldn’t save the recording. You can still use any text it captured.'), 28000);
       };
       socket.onopen = () => socket.send(JSON.stringify({
         token: call.token, language, rate: recording.context.sampleRate, id: crypto.randomUUID(),
@@ -125,9 +125,13 @@ export function useMicrophone(call, language, onSaved) {
         } else if (data.type === 'interim') {
           recording.preview = data.text;
           setPreview(data.text);
+        } else if (data.type === 'notice') {
+          setNotice(data.message);
         } else if (data.type === 'saved') {
           finish();
-          if (recording.atLimit) setNotice('The 90-second turn was saved. Start speaking to continue.');
+          if (recording.atLimit) setNotice((message) => [
+            message, 'The 90-second turn was saved. Start speaking to continue.',
+          ].filter(Boolean).join(' '));
           onSaved();
         } else if (data.type === 'error') {
           finish(data.message);

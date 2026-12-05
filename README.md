@@ -70,6 +70,9 @@ node scripts/build-preview.cjs $preview
 2. Open **Cloud Run → Services → anuvadh**. Copy the **Service URL** and add `/support/` to open the rep screen.
 3. Open **Security → Secret Manager → anuvadh-support-key → Versions**. Ask the project owner for permission to access this specific secret if you can see the secret but cannot access its value. Enter the enabled version’s value into **Support access key**. Anyone testing the customer side only needs the join link.
 4. Start a call, click **Copy join link**, and open it on the phone. On each device, select the language you’ll speak, allow microphone access, and tap **Start speaking**. Tap **Finish speaking** after your turn. A turn can last up to 90 seconds.
+
+   With either Hindi or English selected, you can switch between the two mid-sentence. The live preview comes from Google Speech-to-Text. After you tap **Finish speaking**, Gemini Transcribe checks the complete recording and saves the bilingual result. Hindi can appear in Roman script. Try saying “Maine payment kar diya hai but I still need my refund reference number” and check that both screens show both parts in the saved turn.
+
 5. Under **Agent assist**, read **Recommended action** or **What to check**, then the suggested reply and its sources. **Use in reply** fills the composer. **Send reply** shares the message with the phone.
 
 ### Credentials and where to get them
