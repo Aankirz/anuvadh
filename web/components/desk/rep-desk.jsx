@@ -21,12 +21,20 @@ function initials(name) {
   return name.split(' ').map(part => part[0]).slice(0, 2).join('');
 }
 
+function CustomerInitials({ name }) {
+  return <span aria-hidden="true" className="grid size-7 shrink-0 place-items-center rounded-full bg-muted text-[0.6875rem] font-medium tracking-wide text-muted-foreground">
+    {initials(name)}
+  </span>;
+}
+
 function StartCall({ config, onEnter, ended, saved }) {
   const [selected, setSelected] = useState('');
   const [supportKey, setSupportKey] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(ended);
   const customer = selected || config.customers[0]?.id || '';
+  const current = config.customers.find(row => row.id === customer);
+  const details = row => [row.city, config.languages[row.language] ?? row.language, row.tier].join(' · ');
 
   async function submit(event) {
     event.preventDefault();
@@ -49,12 +57,24 @@ function StartCall({ config, onEnter, ended, saved }) {
       <div className="flex flex-col gap-2">
         <Label htmlFor="customer">Customer</Label>
         <Select value={customer} onValueChange={setSelected}>
-          <SelectTrigger id="customer" className="h-auto w-full py-2"><SelectValue placeholder="No customers found" /></SelectTrigger>
-          <SelectContent>
-            {config.customers.map(row => <SelectItem key={row.id} value={row.id}>
-              <span className="flex flex-col items-start">
-                <span className="font-medium">{row.name}</span>
-                <span className="text-xs text-muted-foreground">{row.city} · {config.languages[row.language] ?? row.language} · {row.tier}</span>
+          {/* Closed: one calm row. The value is rendered by hand because the trigger clamps to one line. */}
+          <SelectTrigger id="customer" className="h-12 w-full gap-3 pl-2.5">
+            <SelectValue placeholder="No customers found" className="min-w-0 flex-1">
+              {current && <span className="flex min-w-0 flex-1 items-center gap-3">
+                <CustomerInitials name={current.name} />
+                <span className="truncate font-medium text-foreground">{current.name}</span>
+                <span className="truncate text-xs text-muted-foreground">{details(current)}</span>
+              </span>}
+            </SelectValue>
+          </SelectTrigger>
+          <SelectContent position="popper" sideOffset={6}>
+            {config.customers.map(row => <SelectItem key={row.id} value={row.id} className="py-2 pl-2">
+              <span className="flex items-center gap-3">
+                <CustomerInitials name={row.name} />
+                <span className="flex flex-col gap-0.5 leading-tight">
+                  <span className="font-medium">{row.name}</span>
+                  <span className="text-xs text-muted-foreground">{details(row)}</span>
+                </span>
               </span>
             </SelectItem>)}
           </SelectContent>
