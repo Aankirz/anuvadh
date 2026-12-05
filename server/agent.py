@@ -3,17 +3,22 @@ import os
 import re
 
 from .evidence import ORDER_ID, order_id
+from .food_safety import food_safety_context
 
 
 def result(evidence, missing_order=False, selected=None):
     ids = {item["data"]["id"] for item in evidence if item["kind"] == "policy"}
     order = next((item["data"] for item in evidence if item["kind"] == "order"), None)
     has_order = order is not None
-    if selected == "WITHDRAW_ESCALATION":
+    if selected in {"WITHDRAW_ESCALATION", "FOOD_SAFETY_RETRACTED"}:
         return {
             "status": "ready", "evidence": [],
-            "intent": selected,
-            "suggestion": "The customer withdrew the request. Acknowledge the update and invite feedback.",
+            "intent": "WITHDRAW_ESCALATION",
+            "suggestion": (
+                "The customer withdrew the request by retracting the food-safety complaint. Acknowledge the correction and invite feedback."
+                if selected == "FOOD_SAFETY_RETRACTED" else
+                "The customer withdrew the request. Acknowledge the update and invite feedback."
+            ),
             "reply_draft": "Of course. Thanks for clarifying. What did you like about your order?",
         }
     actions = {}
@@ -70,17 +75,6 @@ def result(evidence, missing_order=False, selected=None):
 
 def workflow_intent(text, speaker="customer"):
     normalized = text.casefold().replace("’", "'")
-    joking = speaker == "customer" and (
-        re.search(r"\b(?:was (?:just )?joking|just (?:joking|kidding)|it was a joke)\b", normalized)
-        or "मजाक" in normalized or "मज़ाक" in normalized
-        or re.search(r"\b(?:mazaak|mazak|majak) (?:kar raha tha|kar rahi thi|tha)\b", normalized)
-    )
-    if joking and not any(phrase in normalized for phrase in ("not joking", "wasn't joking", "मजाक नहीं", "मज़ाक नहीं", "mazaak nahi", "mazak nahi")):
-        return "WITHDRAW_ESCALATION"
-    if re.search(r"\b(?:cockroach(?:es)?|roach(?:es)?|mou?ld|foreign object|glass in|worms? in|insects? in)\b", normalized) or any(
-        word in normalized for word in ("कॉकरोच", "कॉक्रोच", "तिलचट्ट", "ಜಿರಳೆ", "బొద్దింక")
-    ):
-        return "FOOD_SAFETY"
     if any(phrase in normalized for phrase in (
         "don't escalate", "do not escalate", "no need to escalate", "don't want to escalate",
         "do not want to escalate", "don't want this escalated", "cancel the escalation", "withdraw my escalation",
@@ -126,24 +120,44 @@ def current_intent(turns):
     return action
 
 
+async def food_safety_lookup(store, customer_id, turns, report_index):
+    reported_ids = ORDER_ID.findall(" ".join(turn["text"] for turn in turns[:report_index + 1]))
+    requested = order_id(reported_ids[-1]) if reported_ids else None
+    order, policies = await asyncio.gather(
+        store.order(customer_id, requested),
+        store.policies("food safety contamination cockroach foreign object supervisor"),
+    )
+    if not order:
+        corrections = ORDER_ID.findall(" ".join(
+            turn["text"] for turn in turns[report_index + 1:] if turn["speaker"] == "customer"
+        ))
+        corrected = order_id(corrections[-1]) if corrections else None
+        if corrected and corrected != requested:
+            order = await store.order(customer_id, corrected)
+    evidence = [{"kind": "order", "data": order}] if order else []
+    evidence.extend({"kind": "policy", "data": policy} for policy in policies if policy["id"] == "food-safety")
+    return result(evidence, order is None, "FOOD_SAFETY")
+
+
 async def demo_lookup(store, customer_id, turns):
+    report_index, signal = food_safety_context(turns)
+    if report_index is not None:
+        return await food_safety_lookup(store, customer_id, turns, report_index)
+    if signal == "retracted":
+        return result([], selected="FOOD_SAFETY_RETRACTED")
     current = turns[-1]["text"]
     action = current_intent(turns)
     if action == "WITHDRAW_ESCALATION":
         return result([], selected=action)
-    if turns[-1]["speaker"] == "rep" and not action:
+    if not action and (signal == "denied" or turns[-1]["speaker"] == "rep"):
         return result([])
     prior = " ".join(turn["text"] for turn in turns[:-1] if turn["speaker"] == "customer")
     followup = current.strip(" ?!.").casefold() in {"why", "what next", "what about that order"}
     query = prior if followup else current
     ids = ORDER_ID.findall(current) or ORDER_ID.findall(prior)
-    if action == "FOOD_SAFETY":
-        query += " food safety contamination cockroach supervisor"
-    elif action and action != "ORDER_NUMBER":
+    if action and action != "ORDER_NUMBER":
         query += " missing delivery refund" + (" escalation supervisor" if action == "REVIEW_ESCALATION" else "")
     policies = [] if action == "ORDER_NUMBER" else await store.policies(query)
-    if action == "FOOD_SAFETY":
-        policies = [policy for policy in policies if policy["id"] == "food-safety"]
     is_order = bool(ids and ORDER_ID.search(current)) or any(
         term in query.casefold() for term in ("order", "delivery", "ఆర్డర్", "ಆರ್ಡರ್", "ऑर्डर")
     )
@@ -168,9 +182,16 @@ async def demo_lookup(store, customer_id, turns):
 async def gemini_lookup(store, customer_id, turns):
     import json
 
+    report_index, signal = food_safety_context(turns)
+    if report_index is not None:
+        return await food_safety_lookup(store, customer_id, turns, report_index)
+    if signal == "retracted":
+        return result([], selected="FOOD_SAFETY_RETRACTED")
     requested_action = current_intent(turns)
     if requested_action == "WITHDRAW_ESCALATION":
         return result([], selected=requested_action)
+    if signal == "denied" and not requested_action:
+        return result([])
 
     from google.adk.agents import Agent, RunConfig
     from google.adk.runners import InMemoryRunner
@@ -210,9 +231,7 @@ async def gemini_lookup(store, customer_id, turns):
 
     prior_ids = ORDER_ID.findall(" ".join(turn["text"] for turn in turns[:-1]))
     prior_order = prior_ids[-1] if prior_ids else ""
-    food_query = "food safety contamination cockroach foreign object supervisor"
     direct_policy = {
-        "FOOD_SAFETY": ("food-safety", food_query),
         "CHECK_REFUND": ("refunds", "missing delivery refund gold policy"),
         "REFUND_STATUS": ("refunds", "missing delivery refund gold policy"),
         "REVIEW_ESCALATION": ("escalation", "supervisor review escalation missing delivery"),
@@ -245,8 +264,9 @@ async def gemini_lookup(store, customer_id, turns):
             "A rep saying they will escalate or seek supervisor help is an escalation request. "
             "If a customer declines a refund and requests delivery, treat it as a delivery request. "
             "Analyze Hindi or other languages and mixed-language turns as written. "
-            "If the customer retracts the complaint or withdraws escalation, output WITHDRAW_ESCALATION without tools. "
-            "For reported contamination or foreign material in food, retrieve the food safety policy and use FOOD_SAFETY. "
+            "If the customer withdraws escalation, output WITHDRAW_ESCALATION without tools. "
+            "Use FOOD_SAFETY only if the current turn reports actual contamination or foreign material in food. "
+            "A denial, hypothetical, or mention of a previously retracted concern is not a new report. "
             "For a question asking for the customer's order number, retrieve the order and use ORDER_NUMBER. "
             "A greeting, generic acknowledgement, or unrelated subject means output NO_LOOKUP immediately. "
             "For missing delivery, refund (including timing), or escalation, always retrieve customer tier, "
@@ -305,7 +325,7 @@ async def gemini_lookup(store, customer_id, turns):
         return result([])
     if selected == "ORDER_NUMBER" and not missing_order and not any(kind == "order" for kind, _ in evidence):
         await get_order(prior_order)
-    cards = list(evidence.values())
     if selected == "FOOD_SAFETY":
-        cards = [card for card in cards if card["kind"] != "policy" or card["data"]["id"] == "food-safety"]
-    return result(cards, missing_order, selected)
+        safety = await food_safety_lookup(store, customer_id, turns, len(turns) - 1)
+        return {**safety, "model_food_report": True}
+    return result(list(evidence.values()), missing_order, selected)

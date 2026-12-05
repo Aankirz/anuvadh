@@ -72,9 +72,14 @@ def append_turn(session, token, turn, simulate_customer=False):
         raise HTTPException(409, "This call reached the turn limit. Start a new call.")
     session["turns"].append(turn)
     session["pending_lookup"] = {"turn_id": turn["id"], "speaker": turn["speaker"]}
-    if turn["speaker"] == "customer":
+    if turn["speaker"] == "customer" and session["lookup"].get("intent") != "FOOD_SAFETY":
         session["lookup"] = {"status": "loading", "turn_id": turn["id"]}
-    return session["customer_id"], copy.deepcopy(session["turns"][-12:])
+    turns = copy.deepcopy(session["turns"])
+    model_reports = session.get("model_food_reports", [])
+    for item in turns:
+        if item["id"] in model_reports:
+            item["model_food_report"] = True
+    return session["customer_id"], turns
 
 
 def complete_lookup(session, turn_id, result):
@@ -86,6 +91,11 @@ def complete_lookup(session, turn_id, result):
         if pending["speaker"] == "rep" and result["status"] in {"no_match", "error"}:
             return
     elif session["lookup"].get("turn_id") != turn_id or session["lookup"]["status"] != "loading":
+        return
+    if result.get("model_food_report"):
+        session.setdefault("model_food_reports", []).append(turn_id)
+        result = {key: value for key, value in result.items() if key != "model_food_report"}
+    if session["lookup"].get("intent") == "FOOD_SAFETY" and result["status"] == "error":
         return
     session["lookup"] = {"turn_id": turn_id, **result}
 

@@ -146,6 +146,46 @@ class DemoFlow(unittest.TestCase):
         self.assertFalse(state["lookup"].get("available_actions"))
         self.assertEqual(self.case_action(rep, lookup, "escalate", "QB-2048").status_code, 409)
 
+    def test_food_safety_survives_refusal_and_refund_until_the_customer_retracts(self):
+        rep, customer = self.pair("QB-C101")
+        self.assertEqual(self.post(customer, "I found a cockroach in order QB-0936.").status_code, 200)
+        for speaker, message in (
+            (customer, "The complaint is real, but I don't want to escalate."),
+            (customer, "I was joking about the refund, but the complaint is real."),
+            (rep, "I will initiate a refund."),
+            (customer, "Can I get a refund?"),
+            (customer, "Did you find order QB-1042?"),
+        ):
+            self.assertEqual(self.post(speaker, message).status_code, 200)
+            lookup = self.view(rep)["lookup"]
+            self.assertEqual(lookup["intent"], "FOOD_SAFETY")
+            self.assertEqual([(a["kind"], a["order_id"]) for a in lookup["available_actions"]],
+                             [("escalate", "QB-0936")])
+            self.assertIn("Escalate now", lookup["suggestion"])
+            self.assertIn("right away", lookup["reply_draft"])
+        self.assertEqual(self.case_action(rep, lookup, "refund", "QB-0936", True).status_code, 409)
+        for _ in range(13):
+            self.assertEqual(self.post(customer, "Okay.").status_code, 200)
+        self.assertEqual(self.view(rep)["lookup"]["intent"], "FOOD_SAFETY")
+        self.assertEqual(self.post(customer, "I take my complaint back.").status_code, 200)
+        lookup = self.view(rep)["lookup"]
+        self.assertEqual(lookup["intent"], "WITHDRAW_ESCALATION")
+        self.assertFalse(lookup.get("available_actions"))
+        self.assertIn("Thanks for clarifying", lookup["reply_draft"])
+        self.assertEqual(self.post(customer, "Can I get a refund?").status_code, 200)
+        self.assertEqual(self.view(rep)["lookup"]["intent"], "CHECK_REFUND")
+
+    def test_denied_contamination_requires_an_actual_report_to_escalate(self):
+        rep, customer = self.pair("QB-C101")
+        self.assertEqual(self.post(customer, "There were no cockroaches in my food. It was fine.").status_code, 200)
+        lookup = self.view(rep)["lookup"]
+        self.assertEqual(lookup["status"], "no_match")
+        self.assertFalse(lookup.get("available_actions"))
+        self.assertEqual(self.post(customer, "There were no cockroaches, but I found glass in my meal.").status_code, 200)
+        self.assertEqual(self.view(rep)["lookup"]["intent"], "FOOD_SAFETY")
+        self.assertEqual(self.post(customer, "There were definitely no cockroaches.").status_code, 200)
+        self.assertEqual(self.view(rep)["lookup"]["intent"], "FOOD_SAFETY")
+
     def test_unknown_order_food_safety_requires_confirmation_before_recording(self):
         rep, customer = self.pair("QB-C102")
         self.assertEqual(self.post(customer, "There is glass in order QB-9999.").status_code, 200)
