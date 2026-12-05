@@ -6,8 +6,10 @@ from datetime import datetime, timedelta, timezone
 
 from fastapi import HTTPException
 
-from .cases import case_lookup
-from .settings import MAX_TURNS, SESSION_SECONDS
+from .intents import Intent
+
+SESSION_SECONDS = 30 * 60
+MAX_TURNS = 50
 
 
 def now():
@@ -36,20 +38,7 @@ def new_session(customer_id, language, token):
         "tokens": {"rep": token_hash(token)},
         "turns": [],
         "lookup": {"status": "idle"},
-    }
-
-
-def snapshot(session, role):
-    return {
-        "expires_at": session["expires_at"],
-        "customer_language": session["customer_language"],
-        "customer_joined": "customer" in session["tokens"],
-        "turns": session["turns"],
-        **({
-            "lookup": case_lookup(session["lookup"], session.get("case_actions", [])),
-            "case_actions": session.get("case_actions", []),
-            "assist_pending": bool(session.get("pending_lookup")),
-        } if role == "rep" else {}),
+        "version": 0,
     }
 
 
@@ -62,24 +51,28 @@ def join_session(session, token):
     return session["customer_language"]
 
 
-def append_turn(session, token, turn, simulate_customer=False):
+def holds_card(lookup):
+    """An unresolved food-safety report stays on the rep's screen while later turns are checked or fail."""
+    return lookup.get("intent") == Intent.FOOD_SAFETY
+
+
+def append_turn(session, token, turn, allow_simulated_customer=False):
+    """Add a turn and return what the lookup needs, or None for a repeated turn.
+
+    The speaker is the token's role. In local mode the rep may play a customer turn for the demo.
+    """
     role = authorize(session, token)
-    if role != "rep" or not simulate_customer:
-        turn["speaker"] = role
+    simulated = role == "rep" and allow_simulated_customer and turn.get("speaker") == "customer"
+    turn = {**turn, "speaker": "customer" if simulated else role}
     if any(previous["id"] == turn["id"] for previous in session["turns"]):
         return None
     if len(session["turns"]) >= MAX_TURNS:
         raise HTTPException(409, "This call reached the turn limit. Start a new call.")
     session["turns"].append(turn)
     session["pending_lookup"] = {"turn_id": turn["id"], "speaker": turn["speaker"]}
-    if turn["speaker"] == "customer" and session["lookup"].get("intent") != "FOOD_SAFETY":
+    if turn["speaker"] == "customer" and not holds_card(session["lookup"]):
         session["lookup"] = {"status": "loading", "turn_id": turn["id"]}
-    turns = copy.deepcopy(session["turns"])
-    model_reports = session.get("model_food_reports", [])
-    for item in turns:
-        if item["id"] in model_reports:
-            item["model_food_report"] = True
-    return session["customer_id"], turns
+    return session["customer_id"], copy.deepcopy(session["turns"])
 
 
 def complete_lookup(session, turn_id, result):
@@ -92,10 +85,12 @@ def complete_lookup(session, turn_id, result):
             return
     elif session["lookup"].get("turn_id") != turn_id or session["lookup"]["status"] != "loading":
         return
-    if result.get("model_food_report"):
-        session.setdefault("model_food_reports", []).append(turn_id)
-        result = {key: value for key, value in result.items() if key != "model_food_report"}
-    if session["lookup"].get("intent") == "FOOD_SAFETY" and result["status"] == "error":
+    if result.get("food_report"):
+        for turn in session["turns"]:
+            if turn["id"] == turn_id:
+                turn["food_report"] = True
+        result = {key: value for key, value in result.items() if key != "food_report"}
+    if holds_card(session["lookup"]) and result["status"] == "error":
         return
     session["lookup"] = {"turn_id": turn_id, **result}
 
@@ -119,7 +114,11 @@ class MemorySessions:
 
     async def change(self, code, apply):
         async with self.lock:
-            return apply(self.sessions.get(code))
+            session = self.sessions.get(code)
+            result = apply(session)
+            if session is not None:
+                session["version"] = session.get("version", 0) + 1
+            return result
 
 
 class FirestoreSessions:
@@ -150,8 +149,8 @@ class FirestoreSessions:
             session = (await ref.get(transaction=tx, timeout=5)).to_dict()
             result = apply(session)
             if session is not None:
+                session["version"] = session.get("version", 0) + 1
                 tx.set(ref, session)
             return result
 
-        transaction = self.client.transaction()
-        return await transact(transaction)
+        return await transact(self.client.transaction())

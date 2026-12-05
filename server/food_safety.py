@@ -58,7 +58,7 @@ def food_safety_context(turns):
             continue
         reported, denied, retracted = food_safety_signal(turn["text"])
         signal = "denied" if denied else None
-        if reported or (not (denied or retracted) and turn.get("model_food_report")):
+        if reported or (not (denied or retracted) and turn.get("food_report")):
             if report_index is None:
                 report_index = index
             active_hazards.update(reported)

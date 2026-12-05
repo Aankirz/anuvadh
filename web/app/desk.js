@@ -1,31 +1,14 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import AgentAssist from './assist';
+import { request } from './api';
 import { useMicrophone } from './microphone';
 
-const LANGUAGES = { 'kn-IN': 'Kannada', 'te-IN': 'Telugu', 'en-IN': 'English', 'hi-IN': 'Hindi' };
 const DEMO_TURNS = {
   'kn-IN': ['ನನ್ನ ಆರ್ಡರ್ ಬಂದಿಲ್ಲ.', 'ನನಗೆ ಹಣ ಮರುಪಾವತಿ ಸಿಗುತ್ತದೆಯೇ?'],
   'te-IN': ['నా ఆర్డర్ ఇంకా రాలేదు.', 'నా డబ్బు తిరిగి వస్తుందా?'],
 };
-const money = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 });
-const clock = new Intl.DateTimeFormat('en-IN', { hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata' });
-
-async function request(path, { token, body } = {}) {
-  const headers = token ? { Authorization: 'Bearer ' + token } : {};
-  if (body) headers['Content-Type'] = 'application/json';
-  const response = await fetch('/api' + path, {
-    method: body ? 'POST' : 'GET', headers, body: body && JSON.stringify(body),
-    cache: 'no-store', signal: AbortSignal.timeout(23000),
-  });
-  if (!response.ok) {
-    const data = await response.json().catch(() => ({}));
-    const problem = new Error(typeof data.detail === 'string' ? data.detail : 'The request failed. Try again.');
-    problem.status = response.status;
-    throw problem;
-  }
-  return response.json();
-}
 
 function Brand({ role }) {
   return <header className="masthead"><div className="masthead-inner">
@@ -34,109 +17,6 @@ function Brand({ role }) {
   </div></header>;
 }
 
-function Evidence({ lookup, mode, customerTurn, onUseReply, canUseReply, pending, records, onAction }) {
-  const [choice, setChoice] = useState(null);
-  const [delivery, setDelivery] = useState(false);
-  const [payment, setPayment] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [actionError, setActionError] = useState('');
-  const current = choice?.turnId === lookup?.turn_id && !pending ? choice : null;
-  const label = { refund: 'Initiate refund', escalate: 'Escalate matter' };
-
-  async function confirmAction(event) {
-    event.preventDefault();
-    setSaving(true);
-    setActionError('');
-    try {
-      await onAction({
-        kind: current.kind, order_id: current.order_id, turn_id: current.turnId,
-        delivery_verified: delivery, payment_verified: payment,
-      });
-      setChoice(null);
-    } catch (error) {
-      setActionError(error.message);
-    } finally {
-      setSaving(false);
-    }
-  }
-  const status = lookup?.status ?? 'idle';
-  const decision = ['CHECK_REFUND', 'REFUND_STATUS', 'FOOD_SAFETY', 'REVIEW_ESCALATION', 'WITHDRAW_ESCALATION', 'ORDER_NUMBER'].includes(lookup?.intent);
-  const messages = {
-    idle: 'Order details and policies will appear after the customer’s first turn.',
-    loading: 'Looking up relevant details…',
-    no_match: 'No matching order details or policies for this turn.',
-    error: 'The lookup failed. Ask the customer to repeat their question or type it again.',
-  };
-  return <aside className="panel evidence" aria-label="Support evidence">
-    <div className="panel-title"><h2>Agent assist</h2><span className="source">{mode === 'local' ? 'Simulated lookup' : 'Gemini'}</span></div>
-    <div className="evidence-body" aria-live="polite">
-      {messages[status] && <p className={'empty ' + (status === 'error' ? 'error' : '')}>{messages[status]}</p>}
-      {customerTurn && <section className="latest-question">
-        <h3>Latest customer message</h3><p lang={customerTurn.language}>{customerTurn.text}</p>
-      </section>}
-      {pending && status !== 'loading' && <p className="muted">Checking the latest conversation turn…</p>}
-      {lookup?.suggestion && <section className="suggestion">
-        <h3>{decision ? 'Recommended action' : 'What to check'}</h3><p>{lookup.suggestion}</p>
-      </section>}
-      {lookup?.reply_draft && <section className="reply-draft">
-        <h3>Suggested reply</h3><p>{lookup.reply_draft}</p>
-        <button type="button" onClick={() => onUseReply(lookup.reply_draft)} disabled={!canUseReply}>Use in reply</button>
-      </section>}
-      {Boolean(lookup?.available_actions?.length) && <section className="case-actions">
-        <h3>Case actions</h3>
-        <div className="action-buttons">{lookup.available_actions.map(action =>
-          <button type="button" key={action.kind} disabled={pending || saving} onClick={() => {
-            setChoice({ ...action, turnId: lookup.turn_id });
-            setDelivery(false);
-            setPayment(false);
-            setActionError('');
-          }}>{label[action.kind]}</button>
-        )}</div>
-        {current && <form className="action-confirm" onSubmit={confirmAction}>
-          <p><strong>{label[current.kind]}</strong> for {current.order_id}
-            {current.kind === 'refund' && ' · ' + money.format(current.amount_inr)}</p>
-          <p className="muted">Demo record only.</p>
-          {current.kind === 'refund' && <>
-            <label><input type="checkbox" checked={delivery} onChange={event => setDelivery(event.target.checked)} />I verified the delivery is missing</label>
-            <label><input type="checkbox" checked={payment} onChange={event => setPayment(event.target.checked)} />I verified the payment and amount</label>
-          </>}
-          <div className="action-buttons">
-            <button className="primary" disabled={saving || (current.kind === 'refund' && !(delivery && payment))}>
-              {saving ? 'Saving…' : 'Confirm ' + (current.kind === 'refund' ? 'refund request' : 'escalation')}
-            </button>
-            <button type="button" disabled={saving} onClick={() => setChoice(null)}>Cancel</button>
-          </div>
-        </form>}
-        {actionError && <p className="error" role="alert">{actionError}</p>}
-      </section>}
-      {Boolean(records?.length) && <section className="case-actions">
-        <h3>Recorded actions</h3>
-        <ul>{records.map(item => <li key={item.id}>
-          <strong>{item.kind === 'refund' ? 'Refund pending review' : 'Escalation open'}</strong>
-          <span className="record-id">{item.id} · {item.order_id}</span>
-        </li>)}</ul>
-      </section>}
-      {Boolean(lookup?.evidence?.length) && <h3 className="evidence-label">Order facts and policies</h3>}
-      {lookup?.evidence?.map(({ kind, data }) => <section className="evidence-row" key={kind + data.id}>
-        {kind === 'order' && <>
-          <h4>Order <span className="record-id">#{data.id}</span></h4>
-          <p>{data.item}</p><dl><div><dt>Status</dt><dd>{data.status}</dd></div>
-            <div><dt>Total</dt><dd>{money.format(data.amount_inr)}</dd></div>
-            <div><dt>Status updated</dt><dd>{clock.format(new Date(data.status_at))} IST</dd></div></dl>
-        </>}
-        {kind === 'customer' && <>
-          <h4>Customer <span className="record-id">{data.id}</span></h4>
-          <p>{data.name} <span className="muted">· {data.city}</span></p>
-          <p className="muted">{data.tier} member</p>
-        </>}
-        {kind === 'policy' && <details open>
-          <summary><span>{data.title}</span><small>{data.section}</small></summary>
-          <p>{data.body}</p>
-        </details>}
-      </section>)}
-    </div>
-  </aside>;
-}
 
 export default function CallDesk({ role }) {
   const rep = role === 'rep';
@@ -186,16 +66,7 @@ export default function CallDesk({ role }) {
     if (!call) return;
     const next = await request('/calls/' + call.code, { token: call.token });
     if (activeCode.current !== call.code) return;
-    setState(current => {
-      if (current && (next.case_actions?.length ?? 0) < (current.case_actions?.length ?? 0)) return current;
-      if (!current || next.turns.length > current.turns.length) return next;
-      if (next.turns.length < current.turns.length) return current;
-      if (current.assist_pending === false && next.assist_pending &&
-        current.lookup?.turn_id === next.lookup?.turn_id && current.lookup?.status === next.lookup?.status) return current;
-      return next.lookup?.status === 'loading'
-        && current.lookup?.turn_id === next.lookup.turn_id
-        && current.lookup.status !== 'loading' ? current : next;
-    });
+    setState(current => (!current || next.version >= current.version ? next : current));
     setConnection('');
   }, [call]);
 
@@ -296,6 +167,7 @@ export default function CallDesk({ role }) {
   }
 
   const mode = config?.mode;
+  const languages = config?.languages ?? {};
   const demoLanguage = state?.customer_language ?? call?.customer?.language;
   const demoTurns = DEMO_TURNS[demoLanguage] ?? DEMO_TURNS['kn-IN'];
   const micBusy = mic.stage !== 'idle';
@@ -321,7 +193,7 @@ export default function CallDesk({ role }) {
           <label>Demo customer<select value={selected} onChange={e => setSelected(e.target.value)} required>
             {!config && <option value="">Loading customers…</option>}
             {config?.customers.map(customer => <option key={customer.id} value={customer.id}>
-              {customer.name} · {customer.city} · {LANGUAGES[customer.language]}
+              {customer.name} · {customer.city} · {languages[customer.language]}
             </option>)}
           </select></label>
           {mode === 'cloud' && <label>Support access key<input type="password" autoComplete="off" value={supportKey}
@@ -350,7 +222,7 @@ export default function CallDesk({ role }) {
               {!state?.turns.length && !mic.preview && <p className="empty">Conversation turns will appear here.</p>}
               {state?.turns.map(turn => <article className={'turn ' + turn.speaker} key={turn.id}>
                 <div><strong>{turn.speaker === role ? 'You' : turn.speaker === 'rep' ? 'QuickBite Support' : 'Customer'}</strong>
-                  <small>{LANGUAGES[turn.language]}</small></div><p lang={turn.language}>{turn.text}</p>
+                  <small>{languages[turn.language]}</small></div><p lang={turn.language}>{turn.text}</p>
               </article>)}
               {mic.preview && <p className="interim" lang={language}>{mic.preview}</p>}
             </div>
@@ -359,7 +231,7 @@ export default function CallDesk({ role }) {
                 {rep && <p className="muted compose-help">Your replies appear in the conversation on the customer’s phone.</p>}</div>
               <div className="voice-row">
                 <label>{mode === 'cloud' ? 'Speaking language' : 'Turn language'}<select value={language} disabled={micBusy} onChange={e => setLanguage(e.target.value)}>
-                  {Object.entries(LANGUAGES).map(([tag, name]) => <option key={tag} value={tag}>{name}</option>)}
+                  {Object.entries(languages).map(([tag, name]) => <option key={tag} value={tag}>{name}</option>)}
                 </select></label>
                 {mode === 'cloud' && <button type="button" className={recording ? 'recording' : 'primary'}
                   disabled={micBusy && !recording} onClick={recording ? () => mic.stop() : mic.start}>
@@ -370,7 +242,7 @@ export default function CallDesk({ role }) {
               <form className="turn-form" onSubmit={e => { e.preventDefault(); void send(draft); }}>
                 <label className="sr-only" htmlFor="turn">{rep ? 'Type your reply' : 'Type your message'}</label>
                 <input ref={messageInput} id="turn" placeholder={rep ? 'Type your reply…' : 'Type your message…'}
-                  value={draft} onChange={e => setDraft(e.target.value)} maxLength={1200} />
+                  value={draft} onChange={e => setDraft(e.target.value)} maxLength={config?.max_turn_chars} />
                 <button type="submit" className="primary" disabled={!draft.trim() || submitting || micBusy}>
                   {submitting ? 'Sending…' : rep ? 'Send reply' : 'Send message'}</button>
               </form>
@@ -390,7 +262,7 @@ export default function CallDesk({ role }) {
               </section>}
             </div>
           </section>
-          {rep && <Evidence lookup={state?.lookup} mode={mode} customerTurn={customerTurn}
+          {rep && <AgentAssist lookup={state?.lookup} mode={mode} customerTurn={customerTurn}
             onUseReply={useReply} canUseReply={!draft.trim() && !submitting && !micBusy && !state?.assist_pending}
             pending={submitting || state?.assist_pending} records={state?.case_actions} onAction={submitCaseAction} />}
         </div>

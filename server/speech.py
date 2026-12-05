@@ -1,12 +1,10 @@
 import asyncio
 import io
 import logging
-import os
 import wave
 
 from fastapi import HTTPException, WebSocket, WebSocketDisconnect
 
-from .settings import env
 
 MAX_AUDIO_SECONDS = 90
 BILINGUAL_LANGUAGES = ("hi-IN", "en-IN")
@@ -44,13 +42,12 @@ async def transcribe_bilingual(pcm: bytearray, rate: int, project: str) -> str:
     ).strip()
 
 
-async def transcribe(socket: WebSocket, language: str, rate: int) -> str:
+async def transcribe(
+    socket: WebSocket, language: str, rate: int, *, project: str, location: str, model: str,
+) -> str:
     from google.cloud import speech_v2
     from google.cloud.speech_v2.types import cloud_speech as speech
 
-    project = env("GOOGLE_CLOUD_PROJECT")
-    location = os.getenv("SPEECH_LOCATION", "global")
-    model = os.getenv("SPEECH_MODEL", "long")
     options = None if location == "global" else {
         "api_endpoint": f"{location}-speech.googleapis.com",
     }

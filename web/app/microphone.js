@@ -118,7 +118,8 @@ export function useMicrophone(call, language, onSaved) {
             };
             source.connect(processor).connect(recording.context.destination);
             setStage('recording');
-            recording.timer = setTimeout(() => stop(true), (data.max_seconds ?? 90) * 1000);
+            recording.maxSeconds = data.max_seconds;
+            recording.timer = setTimeout(() => stop(true), data.max_seconds * 1000);
           } catch {
             finish('Could not connect the microphone. Check your device and try again.');
           }
@@ -130,7 +131,7 @@ export function useMicrophone(call, language, onSaved) {
         } else if (data.type === 'saved') {
           finish();
           if (recording.atLimit) setNotice((message) => [
-            message, 'The 90-second turn was saved. Start speaking to continue.',
+            message, `The ${recording.maxSeconds}-second turn was saved. Start speaking to continue.`,
           ].filter(Boolean).join(' '));
           onSaved();
         } else if (data.type === 'error') {

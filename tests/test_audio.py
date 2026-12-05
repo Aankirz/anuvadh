@@ -1,10 +1,9 @@
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
 
-from server.agent import demo_lookup
 from server.app import app
 from server.speech import MAX_AUDIO_SECONDS
 
@@ -15,6 +14,9 @@ class AudioTransport(unittest.TestCase):
         self.rep = self.client.post("/api/calls", json={"customer_id": "QB-C101"}).json()
         self.customer = self.client.post("/api/join", json={"code": self.rep["code"]}).json()
         self.path = f"/api/calls/{self.rep['code']}/audio"
+
+    def microphones(self, transcribe):
+        return patch.object(app.state, "transcribe", transcribe)
 
     def start(self, socket, token):
         socket.send_json({"token": token, "language": "kn-IN", "rate": 48000, "id": str(uuid4())})
@@ -27,9 +29,7 @@ class AudioTransport(unittest.TestCase):
             await socket.send_json({"type": "interim", "text": "Order missing"})
             return "Order missing"
 
-        with patch("server.app.CLOUD", True), patch(
-            "server.app.transcribe", side_effect=stub_transcribe,
-        ), patch("server.app.gemini_lookup", side_effect=demo_lookup):
+        with self.microphones(stub_transcribe):
             with self.client.websocket_connect(self.path) as socket:
                 self.start(socket, self.customer["token"])
                 self.assertEqual(socket.receive_json(), {
@@ -55,9 +55,7 @@ class AudioTransport(unittest.TestCase):
             await socket.receive_text()
             return transcript
 
-        with patch("server.app.CLOUD", True), patch(
-            "server.app.transcribe", side_effect=stub_transcribe,
-        ), patch("server.app.gemini_lookup", side_effect=demo_lookup):
+        with self.microphones(stub_transcribe):
             with self.client.websocket_connect(self.path) as socket:
                 self.start(socket, self.customer["token"])
                 self.assertEqual(socket.receive_json()["type"], "ready")
@@ -71,7 +69,8 @@ class AudioTransport(unittest.TestCase):
         self.assertEqual(state["turns"][0]["text"], transcript)
 
     def test_unauthorized_socket_never_starts_transcription(self):
-        with patch("server.app.CLOUD", True), patch("server.app.transcribe") as transcribe:
+        transcribe = AsyncMock()
+        with self.microphones(transcribe):
             with self.client.websocket_connect(self.path) as socket:
                 self.start(socket, "this-token-is-not-valid")
                 self.assertEqual(socket.receive_json()["type"], "error")
@@ -81,9 +80,7 @@ class AudioTransport(unittest.TestCase):
         async def stub_transcribe(socket, language, rate):
             await socket.receive_bytes()
 
-        with patch("server.app.CLOUD", True), patch(
-            "server.app.transcribe", side_effect=stub_transcribe,
-        ):
+        with self.microphones(stub_transcribe):
             with self.client.websocket_connect(self.path) as socket:
                 self.start(socket, self.customer["token"])
                 self.assertEqual(socket.receive_json()["type"], "ready")

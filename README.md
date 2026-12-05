@@ -179,7 +179,7 @@ gcloud sql databases create anuvadh --instance=INSTANCE_NAME
 gcloud sql users create anuvadh-runtime@PROJECT_ID.iam --instance=INSTANCE_NAME --type=cloud_iam_service_account
 ```
 
-4. Install the cloud Python dependencies and authenticate with ADC. Run `python scripts/seed.py sql` from the repo root, using the project’s virtual environment. Execute the printed SQL as the database owner against `anuvadh`. You can use a PostgreSQL client or Cloud SQL Studio if enabled. The script creates and loads the fictional customer and order tables. It can be run again to update the fixtures.
+4. Install the cloud Python dependencies and authenticate with ADC. Run `python scripts/seed.py` from the repo root, using the project’s virtual environment. Execute the printed SQL as the database owner against `anuvadh`. You can use a PostgreSQL client or Cloud SQL Studio if enabled. The script creates and loads the fictional customer and order tables. It can be run again to update the fixtures.
 5. Grant the runtime user read access, replacing `PROJECT_ID`. Run these statements in the `anuvadh` database.
 
 ```sql
@@ -279,10 +279,13 @@ Test refund and escalation controls with fictional orders only. A case is create
 
 | Area | Start here |
 | --- | --- |
-| Rep console, customer page, and case controls | [web/app/desk.js](web/app/desk.js) |
+| Call screens, polling, and the reply composer | [web/app/desk.js](web/app/desk.js), [web/app/api.js](web/app/api.js) |
+| Agent assist panel and case controls | [web/app/assist.js](web/app/assist.js) |
 | Browser recording and PCM capture | [web/app/microphone.js](web/app/microphone.js), [web/public/pcm-worklet.js](web/public/pcm-worklet.js) |
-| API, speech streaming, and call state | [server/app.py](server/app.py), [server/speech.py](server/speech.py), [server/sessions.py](server/sessions.py) |
-| Gemini policy lookup and action decisions | [server/agent.py](server/agent.py), [server/evidence.py](server/evidence.py), [server/cases.py](server/cases.py) |
+| API, mode setup, speech streaming, and call state | [server/app.py](server/app.py), [server/speech.py](server/speech.py), [server/sessions.py](server/sessions.py) |
+| Reading intent from the conversation | [server/intents.py](server/intents.py), [server/food_safety.py](server/food_safety.py) |
+| Finding evidence (keyword search locally, Gemini in cloud) | [server/lookup.py](server/lookup.py), [server/gemini.py](server/gemini.py), [server/evidence.py](server/evidence.py) |
+| Advice, reply drafts, and refund/escalation rules | [server/guidance.py](server/guidance.py) |
 | Demo records and policies | [data/](data/), [scripts/](scripts/) |
 | Tests | [tests/](tests/) |
 

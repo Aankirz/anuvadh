@@ -1,13 +1,13 @@
 import asyncio
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
 
-from server.agent import result
+from server.guidance import advise
 from server.app import app
-from server.sessions import MemorySessions, append_turn, complete_lookup, new_session
+from server.sessions import MemorySessions, append_turn, complete_lookup, join_session, new_session
 
 
 class DemoFlow(unittest.TestCase):
@@ -244,7 +244,7 @@ class DemoFlow(unittest.TestCase):
 
     def test_provider_error_is_recoverable(self):
         rep, customer = self.pair("QB-C101")
-        with patch("server.app.demo_lookup", side_effect=TimeoutError()):
+        with patch.object(app.state, "lookup", AsyncMock(side_effect=TimeoutError())):
             self.assertEqual(self.post(customer, "The order never arrived.").status_code, 200)
         self.assertEqual(self.view(rep)["lookup"]["status"], "error")
         self.assertEqual(self.post(customer, "Can I have a refund?").status_code, 200)
@@ -256,15 +256,18 @@ class DemoFlow(unittest.TestCase):
         self.assertEqual(self.client.post("/api/join", json={"code": rep["code"]}).status_code, 409)
 
 
-class EvidenceResult(unittest.TestCase):
+class Guidance(unittest.TestCase):
+    @staticmethod
+    def ready(evidence, missing_order=False, intent=None):
+        return {"status": "ready", "evidence": evidence, "missing_order": missing_order, "intent": intent}
+
     def test_unmatched_order_shows_next_step_even_without_a_model_selection(self):
-        lookup = result([], missing_order=True, selected="NONE")
-        self.assertEqual(lookup["status"], "ready")
+        lookup = advise(self.ready([], missing_order=True, intent="NONE"), [])
         self.assertEqual(lookup["suggestion"], "Confirm the order number with the customer.")
 
     def test_customer_and_order_are_shown_before_policies(self):
         cards = [{"kind": kind, "data": {"id": kind}} for kind in ("policy", "order", "customer")]
-        lookup = result(cards)
+        lookup = advise(self.ready(cards), [])
         self.assertEqual([card["kind"] for card in lookup["evidence"]], ["customer", "order", "policy"])
 
 
@@ -273,7 +276,6 @@ class ConcurrentLookups(unittest.IsolatedAsyncioTestCase):
         sessions = MemorySessions()
         token = "customer-token"
         session = new_session("QB-C101", "kn-IN", "rep-token")
-        from server.sessions import join_session
         join_session(session, token)
         await sessions.create("DEMO2222", session)
         for turn_id in ("old", "new"):
