@@ -95,6 +95,11 @@ def complete_lookup(session, turn_id, result):
     if holds_card(session["lookup"]) and result["status"] == "error":
         return
     session["lookup"] = {"turn_id": turn_id, **result}
+    # Every verified order stays on the call record, even after later turns move the lookup on.
+    orders = session.setdefault("orders", [])
+    for item in result.get("evidence", []):
+        if item["kind"] == "order" and item["data"]["id"] not in orders:
+            orders.append(item["data"]["id"])
     intent = result.get("intent")
     intents = session.setdefault("intents", [])
     if intent and intent not in intents:

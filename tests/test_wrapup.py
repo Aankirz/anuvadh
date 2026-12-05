@@ -281,3 +281,23 @@ class ReadableValidationErrors(WrapUpFlow):
         self.assertEqual(response.status_code, 422)
         self.assertIsInstance(response.json()["detail"], str)
         self.assertNotIn("aaaa", response.text)
+||||||| parent of 140a645 (fix: wrap-up keeps the order and still scores a skipped action after a closing thanks)
+
+
+class ClosingThanksKeepsTheCase(WrapUpFlow):
+    """Production call: a Telugu refund request nobody acted on, then the customer said 'Okay thanks.'"""
+
+    def call(self):
+        rep, customer = self.open_call("QB-C102")
+        self.say(rep, customer, "నా ఆర్డర్ QB-2048 రాలేదు. నాకు డబ్బు తిరిగి కావాలి.", "te-IN")
+        self.say(rep, customer, "Okay thanks.")
+        return self.wrapup(rep).json()
+
+    def test_the_ticket_keeps_the_order(self):
+        draft = self.call()
+        self.assertEqual(draft["ticket"]["orders"], ["QB-2048"])
+        self.assertIn("QB-2048", draft["summary"])
+
+    def test_skipping_the_action_still_costs_score(self):
+        failed = [item["key"] for item in self.call()["qa"]["checks"] if not item["passed"]]
+        self.assertIn("action", failed)
