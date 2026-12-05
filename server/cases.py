@@ -28,45 +28,66 @@ def case_lookup(lookup, actions):
     if not order or intent not in {"CHECK_DELIVERY", "CHECK_REFUND", "REFUND_STATUS", "REVIEW_ESCALATION", "FOOD_SAFETY"}:
         return lookup
 
-    result = dict(lookup)
-    if policies & {"refunds", "missing-delivery", "escalation", "food-safety"}:
-        result["available_actions"] = [
-            {"kind": kind, "order_id": order["id"], "amount_inr": order["amount_inr"]}
-            for kind in (("escalate", "refund") if intent == "REVIEW_ESCALATION" else ("refund", "escalate"))
-            if kind not in existing and (
-                kind != "refund" or (refund_allowed and intent in {"CHECK_REFUND", "REFUND_STATUS"})
-            )
-        ]
-
-    if intent == "REFUND_STATUS" or (intent == "CHECK_REFUND" and (
-        "refund" in existing or ("escalate" in existing and not refund_allowed)
-    )):
+    if intent in {"CHECK_REFUND", "REFUND_STATUS"}:
         if record := existing.get("refund"):
-            result["suggestion"] = "The demo refund request is pending. There is no confirmed payment date."
-            result["reply_draft"] = (
+            return guidance(
+                lookup, order, "The refund request is pending. There is no confirmed payment date.",
                 f"I’ve submitted refund request {record['id']}. It’s pending review, "
-                "and I don’t have a confirmed date for the payment yet."
+                "and I don’t have a confirmed date for the payment yet.",
             )
-        elif record := existing.get("escalate"):
-            result["suggestion"] = "The supervisor case is open. Refund approval is pending."
-            result["reply_draft"] = (
-                f"I’ve sent your case {record['id']} for supervisor review. "
-                "I’ll share an update once there’s a decision."
+        if record := existing.get("escalate"):
+            return guidance(
+                lookup, order, "The supervisor case is open. Refund approval is pending.",
+                f"Your case {record['id']} is with a supervisor. I’ll share an update once there’s a decision.",
             )
-        else:
-            result["suggestion"] = "A refund request has not been recorded. Confirm the next step before giving a date."
-            result["reply_draft"] = (
-                "I’m checking the refund request. I don’t have a confirmed payment date yet."
+        if "refunds" not in policies:
+            return guidance(
+                lookup, order, "Refund eligibility is unavailable. Retry the policy lookup before quoting a refund.",
+                "I’m checking which refund options are available for your order.",
             )
-    elif intent in {"REVIEW_ESCALATION", "FOOD_SAFETY"} and (record := existing.get("escalate")):
-        result["suggestion"] = "The supervisor case is already open."
-        result["reply_draft"] = f"Your case {record['id']} is with a supervisor for review."
-    elif intent == "CHECK_REFUND" and not refund_allowed and "refunds" in policies:
-        result["suggestion"] = "This refund needs supervisor review under the demo policy."
-        result["reply_draft"] = (
-            "I’ll send this to a supervisor for review and let you know once there’s a decision."
+        if not refund_allowed:
+            reason = "This customer’s tier requires supervisor approval."
+            if order["amount_inr"] > 400:
+                reason = "The claim exceeds the ₹400 direct refund limit."
+            return guidance(
+                lookup, order, f"Escalate for supervisor review. {reason}",
+                "I’ll send your refund request to a supervisor for review and share an update once there’s a decision.",
+                "escalate",
+            )
+        return guidance(
+            lookup, order, "Verify the missing delivery and payment, then select Initiate refund. "
+            "A refund request has not been recorded.",
+            "I’ll verify the delivery and payment, then submit the refund request. "
+            "I don’t have a confirmed payment date yet.",
+            "refund",
         )
-    return result
+
+    if intent in {"REVIEW_ESCALATION", "FOOD_SAFETY"}:
+        if record := existing.get("escalate"):
+            return guidance(
+                lookup, order, "The supervisor case is already open.",
+                f"Your case {record['id']} is with a supervisor for review.",
+            )
+        return guidance(
+            lookup, order, lookup.get("suggestion"), lookup.get("reply_draft"),
+            "escalate" if policies & {"escalation", "food-safety"} else None,
+        )
+
+    if policies & {"refunds", "missing-delivery", "escalation"} and "escalate" not in existing:
+        return guidance(lookup, order, lookup.get("suggestion"), lookup.get("reply_draft"), "escalate")
+    return lookup
+
+
+def guidance(lookup, order, suggestion, reply, action=None):
+    return {
+        **lookup,
+        "suggestion": suggestion,
+        "reply_draft": reply,
+        "available_actions": (
+            [{"kind": action, "order_id": order["id"], "amount_inr": order["amount_inr"]}]
+            if action else []
+        ),
+    }
 
 
 def record_case_action(session, code, body, at):

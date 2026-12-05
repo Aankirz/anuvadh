@@ -60,7 +60,7 @@ function Evidence({ lookup, mode, customerTurn, onUseReply, canUseReply, pending
     }
   }
   const status = lookup?.status ?? 'idle';
-  const decision = ['FOOD_SAFETY', 'REVIEW_ESCALATION', 'WITHDRAW_ESCALATION', 'ORDER_NUMBER'].includes(lookup?.intent);
+  const decision = ['CHECK_REFUND', 'REFUND_STATUS', 'FOOD_SAFETY', 'REVIEW_ESCALATION', 'WITHDRAW_ESCALATION', 'ORDER_NUMBER'].includes(lookup?.intent);
   const messages = {
     idle: 'Order details and policies will appear after the customer’s first turn.',
     loading: 'Looking up relevant details…',
@@ -392,7 +392,7 @@ export default function CallDesk({ role }) {
           </section>
           {rep && <Evidence lookup={state?.lookup} mode={mode} customerTurn={customerTurn}
             onUseReply={useReply} canUseReply={!draft.trim() && !submitting && !micBusy && !state?.assist_pending}
-            pending={state?.assist_pending} records={state?.case_actions} onAction={submitCaseAction} />}
+            pending={submitting || state?.assist_pending} records={state?.case_actions} onAction={submitCaseAction} />}
         </div>
       </>}
     </main>

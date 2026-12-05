@@ -50,14 +50,14 @@ class DemoFlow(unittest.TestCase):
         self.assertEqual(self.post(customer, "ನನಗೆ ಹಣ ಮರುಪಾವತಿ ಸಿಗುತ್ತದೆಯೇ?").status_code, 200)
         evidence = self.view(rep)["lookup"]
         self.assertIn("refunds", {item["data"]["id"] for item in evidence["evidence"]})
-        self.assertIn("before discussing", evidence["suggestion"])
+        self.assertIn("verify the missing delivery and payment", evidence["suggestion"].lower())
         customer_state = self.view(customer)
         self.assertNotIn("lookup", customer_state)
         self.assertNotIn("customer_id", customer_state)
         self.assertEqual(customer_state["turns"], self.view(rep)["turns"])
         self.assertEqual([turn["speaker"] for turn in customer_state["turns"]], ["rep", "customer", "customer"])
         self.assertEqual(customer_state["turns"][0]["text"], "How can I help?")
-        self.assertIn("refund options", evidence["reply_draft"])
+        self.assertIn("then submit the refund request", evidence["reply_draft"])
 
     def test_rep_reply_reaches_customer_without_a_new_lookup(self):
         rep, customer = self.pair("QB-C101")
@@ -83,7 +83,15 @@ class DemoFlow(unittest.TestCase):
         self.assertEqual(self.post(rep, "I will initiate a refund.").status_code, 200)
         lookup = self.view(rep)["lookup"]
         self.assertEqual(lookup["intent"], "CHECK_REFUND")
-        self.assertEqual({item["kind"] for item in lookup["available_actions"]}, {"refund", "escalate"})
+        self.assertEqual([item["kind"] for item in lookup["available_actions"]], ["refund"])
+        self.assertIn("Initiate refund", lookup["suggestion"])
+        self.assertIn("then submit", lookup["reply_draft"])
+        self.assertEqual(self.post(customer, "When will I get it?").status_code, 200)
+        lookup = self.view(rep)["lookup"]
+        self.assertEqual(lookup["intent"], "REFUND_STATUS")
+        self.assertIn("has not been recorded", lookup["suggestion"])
+        self.assertEqual([item["kind"] for item in lookup["available_actions"]], ["refund"])
+        self.assertIn("don’t have a confirmed payment date", lookup["reply_draft"])
         self.assertEqual(self.case_action(customer, lookup, "refund", "QB-1042", True).status_code, 403)
         self.assertEqual(self.case_action(rep, lookup, "refund", "QB-1042").status_code, 422)
         self.assertEqual(self.case_action(rep, lookup, "refund", "QB-2048", True).status_code, 409)
@@ -96,6 +104,8 @@ class DemoFlow(unittest.TestCase):
         state = self.view(rep)
         self.assertEqual(state["lookup"]["intent"], "REFUND_STATUS")
         self.assertIn(refund["id"], state["lookup"]["reply_draft"])
+        self.assertIn("pending", state["lookup"]["suggestion"])
+        self.assertEqual(state["lookup"]["available_actions"], [])
         self.assertEqual(state["case_actions"], [refund])
         self.assertNotIn("case_actions", self.view(customer))
 
@@ -104,6 +114,9 @@ class DemoFlow(unittest.TestCase):
         self.assertEqual(self.post(rep, "I will initiate a refund.").status_code, 200)
         lookup = self.view(rep)["lookup"]
         self.assertEqual([action["kind"] for action in lookup["available_actions"]], ["escalate"])
+        self.assertIn("Escalate for supervisor review", lookup["suggestion"])
+        self.assertIn("₹400", lookup["suggestion"])
+        self.assertIn("send your refund request to a supervisor", lookup["reply_draft"])
         self.assertEqual(self.case_action(rep, lookup, "refund", "QB-2048", True).status_code, 409)
         self.assertEqual(self.post(rep, "I will escalate the matter to my supervisor.").status_code, 200)
         newer = self.view(rep)["lookup"]
@@ -112,7 +125,10 @@ class DemoFlow(unittest.TestCase):
         record = self.case_action(rep, newer, "escalate", "QB-2048").json()
         self.assertEqual(record["status"], "open")
         self.assertEqual(self.post(customer, "When will I receive my refund?").status_code, 200)
-        self.assertIn(record["id"], self.view(rep)["lookup"]["reply_draft"])
+        followup = self.view(rep)["lookup"]
+        self.assertIn(record["id"], followup["reply_draft"])
+        self.assertIn("Refund approval is pending", followup["suggestion"])
+        self.assertEqual(followup["available_actions"], [])
 
     def test_food_contamination_requires_escalation_and_a_retraction_removes_the_action(self):
         rep, customer = self.pair("QB-C102")
@@ -130,13 +146,25 @@ class DemoFlow(unittest.TestCase):
         self.assertFalse(state["lookup"].get("available_actions"))
         self.assertEqual(self.case_action(rep, lookup, "escalate", "QB-2048").status_code, 409)
 
+    def test_unknown_order_food_safety_requires_confirmation_before_recording(self):
+        rep, customer = self.pair("QB-C102")
+        self.assertEqual(self.post(customer, "There is glass in order QB-9999.").status_code, 200)
+        lookup = self.view(rep)["lookup"]
+        self.assertIn("Escalate this food-safety complaint", lookup["suggestion"])
+        self.assertIn("confirm the order number", lookup["reply_draft"])
+        self.assertFalse(lookup.get("available_actions"))
+
     def test_retraction_preserves_an_existing_escalation_without_offering_another(self):
         rep, customer = self.pair("QB-C102")
         self.assertEqual(self.post(customer, "There are cockroaches in my food.").status_code, 200)
         lookup = self.view(rep)["lookup"]
         response = self.case_action(rep, lookup, "escalate", "QB-2048")
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(self.post(customer, "Actually, don't escalate the matter.").status_code, 200)
+        opened = self.view(rep)["lookup"]
+        self.assertIn(response.json()["id"], opened["reply_draft"])
+        self.assertIn("already open", opened["suggestion"])
+        self.assertEqual(opened["available_actions"], [])
+        self.assertEqual(self.post(customer, "Main mazaak kar raha tha, don't escalate the matter.").status_code, 200)
         state = self.view(rep)
         self.assertEqual(state["case_actions"], [response.json()])
         self.assertIn("keep the existing case", state["lookup"]["suggestion"])
@@ -144,11 +172,13 @@ class DemoFlow(unittest.TestCase):
 
     def test_order_number_question_returns_the_current_customers_number(self):
         rep, customer = self.pair("QB-C102")
-        self.assertEqual(self.post(customer, "मेरा ऑर्डर नंबर क्या है?").status_code, 200)
-        lookup = self.view(rep)["lookup"]
-        self.assertEqual(lookup["intent"], "ORDER_NUMBER")
-        self.assertEqual(lookup["reply_draft"], "Your order number is QB-2048.")
-        self.assertFalse(lookup.get("available_actions"))
+        for question in ("मेरा ऑर्डर नंबर क्या है?", "Mera order number kya hai?"):
+            with self.subTest(question=question):
+                self.assertEqual(self.post(customer, question).status_code, 200)
+                lookup = self.view(rep)["lookup"]
+                self.assertEqual(lookup["intent"], "ORDER_NUMBER")
+                self.assertEqual(lookup["reply_draft"], "Your order number is QB-2048.")
+                self.assertFalse(lookup.get("available_actions"))
 
     def test_telugu_call_and_own_order_scope(self):
         rep, customer = self.pair("QB-C102")

@@ -30,6 +30,10 @@ def result(evidence, missing_order=False, selected=None):
             actions["REVIEW_ESCALATION"] = "Escalate this case to a supervisor under the QuickBite policy."
         if has_order and selected == "ORDER_NUMBER":
             actions["ORDER_NUMBER"] = f"Give the customer their order number, {order['id']}."
+    if selected in {"CHECK_REFUND", "REFUND_STATUS"} and has_order and "refunds" not in ids:
+        actions[selected] = "Refund eligibility is unavailable. Check again before quoting a refund."
+    if selected == "FOOD_SAFETY" and "food-safety" not in ids:
+        actions["FOOD_SAFETY"] = "Treat this as a food-safety concern. The escalation policy could not be loaded."
     if "food-safety" in ids and selected == "FOOD_SAFETY":
         actions["FOOD_SAFETY"] = (
             "Escalate now. QuickBite’s food-safety policy requires supervisor review "
@@ -41,6 +45,7 @@ def result(evidence, missing_order=False, selected=None):
         action = next(iter(actions), None)
     suggestion = actions.get(action)
     reply_drafts = {
+        "REFUND_STATUS": "I’ll check whether a refund request has been recorded before giving you a timeline.",
         "CONFIRM_ORDER": "Could you confirm your order number so I can look it up?",
         "CHECK_DELIVERY": "I’m sorry your order hasn’t arrived. Where should it have been left? I’ll check the delivery record.",
         "CHECK_REFUND": "I’ll check the delivery and payment details, then let you know what refund options are available.",
@@ -48,6 +53,8 @@ def result(evidence, missing_order=False, selected=None):
         "FOOD_SAFETY": (
             "That’s a food-safety concern. I’ll escalate it to a supervisor right away. "
             + ("Which item was affected?" if order else "Could you confirm the order number?")
+            if "food-safety" in ids else
+            "I’m taking this food-safety concern seriously. I’ll check the next step for your case."
         ),
         "ORDER_NUMBER": f"Your order number is {order['id']}." if order else None,
     }
@@ -66,8 +73,9 @@ def workflow_intent(text, speaker="customer"):
     joking = speaker == "customer" and (
         re.search(r"\b(?:was (?:just )?joking|just (?:joking|kidding)|it was a joke)\b", normalized)
         or "मजाक" in normalized or "मज़ाक" in normalized
+        or re.search(r"\b(?:mazaak|mazak|majak) (?:kar raha tha|kar rahi thi|tha)\b", normalized)
     )
-    if joking and not any(phrase in normalized for phrase in ("not joking", "मजाक नहीं", "मज़ाक नहीं")):
+    if joking and not any(phrase in normalized for phrase in ("not joking", "wasn't joking", "मजाक नहीं", "मज़ाक नहीं", "mazaak nahi", "mazak nahi")):
         return "WITHDRAW_ESCALATION"
     if re.search(r"\b(?:cockroach(?:es)?|roach(?:es)?|mou?ld|foreign object|glass in|worms? in|insects? in)\b", normalized) or any(
         word in normalized for word in ("कॉकरोच", "कॉक्रोच", "तिलचट्ट", "ಜಿರಳೆ", "బొద్దింక")
@@ -84,6 +92,7 @@ def workflow_intent(text, speaker="customer"):
     if (
         re.search(r"\b(?:what(?:'s| is)|tell me|give me|show me|find my)\b.*\border (?:number|id)\b", normalized)
         or ("ऑर्डर नंबर" in normalized and any(word in normalized for word in ("क्या", "बताओ", "बताएं", "बताइए", "बता सकते")))
+        or re.search(r"\b(?:mera|mere) order (?:number|id) (?:kya|bata)\b", normalized)
     ):
         return "ORDER_NUMBER"
     if any(phrase in normalized for phrase in (
@@ -93,7 +102,7 @@ def workflow_intent(text, speaker="customer"):
         return None
     refund = any(word in normalized for word in ("refund", "रिफंड", "ಮರುಪಾವತಿ", "రీఫండ్"))
     escalation = any(word in normalized for word in ("escalat", "supervisor", "सुपरवाइजर", "सुपरवाइज़र", "एस्केलेट"))
-    timing = any(word in normalized for word in ("when", "how long", "कब", "ಯಾವಾಗ", "ఎప్పుడు"))
+    timing = any(word in normalized for word in ("when", "how long", "how many days", "कब", "kab", "ಯಾವಾಗ", "ఎప్పుడు"))
     if escalation:
         return "REVIEW_ESCALATION"
     if refund:
@@ -101,9 +110,25 @@ def workflow_intent(text, speaker="customer"):
     return None
 
 
+def current_intent(turns):
+    turn = turns[-1]
+    action = workflow_intent(turn["text"], turn["speaker"])
+    if action is None and turn["speaker"] == "customer" and re.search(
+        r"\b(?:when (?:will i (?:get|receive) it|will it (?:arrive|come|be credited))|kab (?:tak )?mile(?:ga|gi))\b",
+        turn["text"].casefold(),
+    ):
+        for previous in reversed(turns[:-1]):
+            prior = workflow_intent(previous["text"], previous["speaker"])
+            if prior:
+                if prior in {"CHECK_REFUND", "REFUND_STATUS"}:
+                    return "REFUND_STATUS"
+                break
+    return action
+
+
 async def demo_lookup(store, customer_id, turns):
     current = turns[-1]["text"]
-    action = workflow_intent(current, turns[-1]["speaker"])
+    action = current_intent(turns)
     if action == "WITHDRAW_ESCALATION":
         return result([], selected=action)
     if turns[-1]["speaker"] == "rep" and not action:
@@ -143,7 +168,7 @@ async def demo_lookup(store, customer_id, turns):
 async def gemini_lookup(store, customer_id, turns):
     import json
 
-    requested_action = workflow_intent(turns[-1]["text"], turns[-1]["speaker"])
+    requested_action = current_intent(turns)
     if requested_action == "WITHDRAW_ESCALATION":
         return result([], selected=requested_action)
 
@@ -186,14 +211,25 @@ async def gemini_lookup(store, customer_id, turns):
     prior_ids = ORDER_ID.findall(" ".join(turn["text"] for turn in turns[:-1]))
     prior_order = prior_ids[-1] if prior_ids else ""
     food_query = "food safety contamination cockroach foreign object supervisor"
-    if requested_action in {"FOOD_SAFETY", "ORDER_NUMBER"}:
+    direct_policy = {
+        "FOOD_SAFETY": ("food-safety", food_query),
+        "CHECK_REFUND": ("refunds", "missing delivery refund gold policy"),
+        "REFUND_STATUS": ("refunds", "missing delivery refund gold policy"),
+        "REVIEW_ESCALATION": ("escalation", "supervisor review escalation missing delivery"),
+    }
+    if requested_action == "ORDER_NUMBER" or requested_action in direct_policy:
         reads = [get_order(prior_order)]
-        if requested_action == "FOOD_SAFETY":
-            reads.append(search_policy(food_query))
+        if requested_action in direct_policy:
+            policy_id, query = direct_policy[requested_action]
+            reads.append(search_policy(query))
+        else:
+            policy_id = None
+        if requested_action in {"CHECK_REFUND", "REFUND_STATUS"}:
+            reads.append(get_customer())
         await asyncio.gather(*reads)
         cards = [
             card for (kind, identifier), card in evidence.items()
-            if kind != "policy" or identifier == "food-safety"
+            if kind != "policy" or identifier == policy_id
         ]
         return result(cards, missing_order, requested_action)
 
@@ -251,14 +287,9 @@ async def gemini_lookup(store, customer_id, turns):
                 selected = "".join(
                     part.text or "" for part in event.content.parts if not part.thought
                 ).strip()
-    if requested_action:
-        selected = requested_action
-    required_policy = {
-        "CHECK_REFUND": ("refunds", "missing delivery refund gold policy"),
-        "REFUND_STATUS": ("refunds", "missing delivery refund gold policy"),
-        "REVIEW_ESCALATION": ("escalation", "supervisor review escalation missing delivery"),
-        "FOOD_SAFETY": ("food-safety", food_query),
-    }.get(selected)
+    if selected == "WITHDRAW_ESCALATION":
+        return result([], selected=selected)
+    required_policy = direct_policy.get(selected)
     if required_policy:
         policy_id, query = required_policy
         reads = []
