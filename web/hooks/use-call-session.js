@@ -31,7 +31,11 @@ function useCall(role) {
   useEffect(() => {
     try {
       const previous = JSON.parse(sessionStorage.getItem(storageKey));
-      if (previous) {
+      // A join link for a different call wins over the call this tab was in before.
+      const linked = new URLSearchParams(location.search).get('code')?.toUpperCase();
+      if (previous && linked && linked !== previous.code) {
+        sessionStorage.removeItem(storageKey);
+      } else if (previous) {
         activeCode.current = previous.code;
         setCall(previous);
       }
