@@ -239,3 +239,10 @@ class CustomerSeesTheEnd(WrapUpFlow):
         self.wrapup(rep, "refund_requested", "internal note")
         closed = self.view(customer)["closed"]
         self.assertEqual(set(closed["ticket"]), {"id", "team", "sla_hours"})
+
+
+class RegionalRefundWords(unittest.TestCase):
+    def test_kannada_and_telugu_money_back_are_refund_requests(self):
+        from server.intents import keyword_intent
+        for text in ("ನನಗೆ ಹಣ ವಾಪಸ್ ಬೇಕು", "నాకు డబ్బు తిరిగి కావాలి"):
+            self.assertEqual(keyword_intent(text), "CHECK_REFUND", text)

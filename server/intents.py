@@ -29,7 +29,11 @@ DECLINED_REFUND = (
     "refund नहीं", "रिफंड नहीं", "रिफंड नहीं चाहिए", "don't want a refund", "do not want a refund",
     "no refund", "ಮರುಪಾವತಿ ಬೇಡ", "రీఫండ్ వద్దు",
 )
-REFUND_WORDS = ("refund", "money back", "paisa wapas", "पैसे वापस", "रिफंड", "ಮರುಪಾವತಿ", "రీఫండ్")
+# "Money back" in Kannada and Telugu too, so these requests skip the slower Gemini fallback.
+REFUND_WORDS = (
+    "refund", "money back", "paisa wapas", "पैसे वापस", "रिफंड", "ಮರುಪಾವತಿ", "ಹಣ ವಾಪಸ್", "ರೀಫಂಡ್",
+    "రీఫండ్", "డబ్బు తిరిగి", "డబ్బులు తిరిగి",
+)
 ESCALATION_WORDS = ("escalat", "supervisor", "सुपरवाइजर", "सुपरवाइज़र", "एस्केलेट")
 TIMING_WORDS = ("when", "how long", "how many days", "कब", "kab", "ಯಾವಾಗ", "ఎప్పుడు")
 ORDER_NUMBER_QUESTION = re.compile(
