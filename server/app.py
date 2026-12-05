@@ -4,49 +4,87 @@ import os
 import re
 import secrets
 from contextlib import asynccontextmanager
+from functools import partial
 from pathlib import Path
 from typing import Annotated, Literal
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, RedirectResponse
+from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from .agent import demo_lookup, gemini_lookup
-from .cases import record_case_action
-from .evidence import CUSTOMERS, GoogleEvidence, SampleEvidence
+from .evidence import GoogleEvidence, SampleEvidence
+from .guidance import advise, record_case_action
+from .insights import insights
+from .lookup import keyword_search, lookup
 from .sessions import (
-    FirestoreSessions, MemorySessions, append_turn, authorize, complete_lookup,
-    join_session, new_session, now, snapshot,
+    FirestoreSessions, MemorySessions, append_turn, authorize, complete_lookup, join_session, new_session, now,
+    signal_voice, voice_view,
 )
-from .settings import CLOUD, LANGUAGES, env
-from .speech import MAX_AUDIO_SECONDS, transcribe
+from .speech import STREAM_SECONDS, stream_captions
+from .wrapup import OUTCOMES, draft, finalize, live_checklist
 
 logger = logging.getLogger(__name__)
-CODE = re.compile(r"[A-Z2-7]{8}")
+CLOUD = os.getenv("ANUVADH_MODE", "local") == "cloud"
+LANGUAGES = {"kn-IN": "Kannada", "te-IN": "Telugu", "en-IN": "English", "hi-IN": "Hindi"}
+MAX_TYPED_TURN_CHARS = 1200
+MAX_SPEECH_TURN_CHARS = 4500
+MAX_SDP_CHARS = 20000
+INSIGHT_CALLS = 200
+# The browser waits 23 seconds for a turn to be saved (web/app/api.js), so the lookup must finish sooner.
+LOOKUP_SECONDS = 18
+CODE_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
+CODE_LENGTH = 8
+CODE = re.compile(f"[{CODE_ALPHABET}]{{{CODE_LENGTH}}}")
+TURN_FIELDS = ("id", "speaker", "language", "text", "at")
 TokenHeader = Annotated[str | None, Header(alias="Authorization")]
+
+
+def env(name):
+    value = os.getenv(name)
+    if not value:
+        raise RuntimeError(f"Set {name} in cloud mode.")
+    return value
+
+
+def local_services(state):
+    state.mode = "local"
+    state.sessions = MemorySessions()
+    state.evidence = SampleEvidence()
+    state.lookup = partial(lookup, state.evidence, keyword_search)
+    state.captions = None
+    state.support_key = None
+
+
+def cloud_services(state):
+    from .gemini import gemini_fallback
+
+    project = env("GOOGLE_CLOUD_PROJECT")
+    os.environ["GOOGLE_GENAI_USE_VERTEXAI"] = "TRUE"
+    os.environ.setdefault("GOOGLE_CLOUD_LOCATION", "global")
+    state.mode = "cloud"
+    state.sessions = FirestoreSessions(project)
+    state.evidence = GoogleEvidence(
+        instance=env("CLOUD_SQL_INSTANCE"), user=env("CLOUD_SQL_USER"), database=env("CLOUD_SQL_DATABASE"),
+        serving_config=env("SEARCH_SERVING_CONFIG"), search_location=os.getenv("SEARCH_LOCATION", "global"),
+    )
+    fallback = partial(gemini_fallback, model=os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite"))
+    state.lookup = partial(lookup, state.evidence, fallback)
+    state.captions = partial(
+        stream_captions, project=project,
+        location=os.getenv("SPEECH_LOCATION", "global"), model=os.getenv("SPEECH_MODEL", "long"),
+    )
+    state.support_key = env("SUPPORT_DEMO_KEY")
 
 
 @asynccontextmanager
 async def lifespan(app):
-    if CLOUD:
-        project = env("GOOGLE_CLOUD_PROJECT")
-        env("SUPPORT_DEMO_KEY")
-        for key in ("CLOUD_SQL_INSTANCE", "CLOUD_SQL_USER", "CLOUD_SQL_DATABASE"):
-            env(key)
-        os.environ["GOOGLE_GENAI_USE_VERTEXAI"] = "TRUE"
-        os.environ.setdefault("GOOGLE_CLOUD_LOCATION", "global")
-        app.state.sessions = FirestoreSessions(project)
-        app.state.evidence = GoogleEvidence()
-    else:
-        app.state.sessions = MemorySessions()
-        app.state.evidence = SampleEvidence()
+    (cloud_services if CLOUD else local_services)(app.state)
     try:
         yield
     finally:
-        if CLOUD and app.state.evidence.connector is not None:
-            await app.state.evidence.connector.close_async()
+        await app.state.evidence.close()
 
 
 app = FastAPI(lifespan=lifespan, docs_url=None if CLOUD else "/docs", redoc_url=None)
@@ -64,15 +102,21 @@ class JoinCall(BaseModel):
 class Turn(BaseModel):
     id: UUID
     language: str
-    text: str = Field(min_length=1, max_length=1200)
-    speaker: str | None = None
-
-
-MAX_SPEECH_TEXT_LENGTH = 4500
+    text: str = Field(min_length=1, max_length=MAX_TYPED_TURN_CHARS)
 
 
 class SpeechTurn(Turn):
-    text: str = Field(min_length=1, max_length=MAX_SPEECH_TEXT_LENGTH)
+    text: str = Field(min_length=1, max_length=MAX_SPEECH_TURN_CHARS)
+
+
+class VoiceSignal(BaseModel):
+    kind: Literal["offer", "answer", "hangup"]
+    sdp: str | None = Field(default=None, max_length=MAX_SDP_CHARS)
+
+
+class WrapUp(BaseModel):
+    outcome: str = Field(max_length=32)
+    notes: str = Field(default="", max_length=1000)
 
 
 class CaseAction(BaseModel):
@@ -97,26 +141,49 @@ def bearer(authorization):
     return token
 
 
+def snapshot(session, role):
+    view = {
+        "version": session.get("version", 0),
+        "expires_at": session["expires_at"],
+        "customer_language": session["customer_language"],
+        "customer_joined": "customer" in session["tokens"],
+        "turns": [{key: turn[key] for key in TURN_FIELDS} for turn in session["turns"]],
+        "voice": voice_view(session, role),
+    }
+    if role != "rep":
+        return view
+    case_actions = session.get("case_actions", [])
+    return {
+        **view,
+        "lookup": advise(session["lookup"], case_actions),
+        "case_actions": case_actions,
+        "assist_pending": bool(session.get("pending_lookup")),
+        "checklist": live_checklist(session) if session["turns"] else [],
+    }
+
+
 @app.get("/api/config")
 async def config():
     return {
-        "mode": "cloud" if CLOUD else "local",
-        "customers": CUSTOMERS,
+        "mode": app.state.mode,
+        "customers": await app.state.evidence.customers(),
+        "languages": LANGUAGES,
+        "max_turn_chars": MAX_TYPED_TURN_CHARS,
+        "code_length": CODE_LENGTH,
     }
 
 
 @app.post("/api/calls", status_code=201)
 async def create_call(body: CreateCall):
-    if CLOUD and not secrets.compare_digest(
-        body.support_key.encode(), env("SUPPORT_DEMO_KEY").encode(),
-    ):
+    expected = app.state.support_key
+    if expected is not None and not secrets.compare_digest(body.support_key.encode(), expected.encode()):
         raise HTTPException(403, "The support access key is incorrect.")
-    customer = next((row for row in CUSTOMERS if row["id"] == body.customer_id), None)
+    customer = await app.state.evidence.customer(body.customer_id)
     if customer is None:
         raise HTTPException(404, "Select a demo customer.")
     token = secrets.token_urlsafe(32)
     while True:
-        code = "".join(secrets.choice("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567") for _ in range(8))
+        code = "".join(secrets.choice(CODE_ALPHABET) for _ in range(CODE_LENGTH))
         if await app.state.sessions.create(code, new_session(customer["id"], customer["language"], token)):
             return {"code": code, "token": token, "language": "en-IN", "customer": customer}
 
@@ -135,40 +202,37 @@ async def get_call(code: str, authorization: TokenHeader = None):
     return snapshot(state, authorize(state, bearer(authorization)))
 
 
-async def record_turn(code, token, body):
+async def save_turn(code, token, body):
+    """Record the turn. Returns its id and what run_lookup needs (None for a repeated turn)."""
     if body.language not in LANGUAGES or not body.text.strip():
         raise HTTPException(422, "Choose a supported language and enter a turn.")
     turn = {
-        "id": str(body.id), "speaker": "customer" if body.speaker == "customer" else "rep",
+        "id": str(body.id),
         "language": body.language, "text": body.text.strip(), "at": now().isoformat(),
     }
-    lookup = await app.state.sessions.change(
-        code, lambda session: append_turn(session, token, turn, simulate_customer=not CLOUD),
-    )
-    return turn, lookup
+    request = await app.state.sessions.change(code, lambda session: append_turn(session, token, turn))
+    return turn["id"], request
 
 
-async def run_lookup(code, turn, lookup):
-    if lookup is None:
+async def run_lookup(code, turn_id, request):
+    if request is None:
         return
-    provider = gemini_lookup if CLOUD else demo_lookup
+    customer_id, turns = request
     try:
-        async with asyncio.timeout(18):
-            result = await provider(app.state.evidence, *lookup)
-    except Exception as error:
-        logger.warning("Evidence lookup failed (%s)", type(error).__name__)
-        result = {"status": "error", "evidence": [], "suggestion": None}
-    await app.state.sessions.change(
-        code, lambda session: complete_lookup(session, turn["id"], result),
-    )
+        async with asyncio.timeout(LOOKUP_SECONDS):
+            result = await app.state.lookup(customer_id, turns)
+    except Exception:
+        logger.exception("Evidence lookup failed")
+        result = {"status": "error"}
+    await app.state.sessions.change(code, lambda session: complete_lookup(session, turn_id, result))
 
 
 @app.post("/api/calls/{code}/turns")
 async def add_turn(code: str, body: Turn, authorization: TokenHeader = None):
     code = validate_code(code)
-    turn, lookup = await record_turn(code, bearer(authorization), body)
-    await run_lookup(code, turn, lookup)
-    return {"id": turn["id"]}
+    turn_id, request = await save_turn(code, bearer(authorization), body)
+    await run_lookup(code, turn_id, request)
+    return {"id": turn_id}
 
 
 @app.post("/api/calls/{code}/actions")
@@ -185,42 +249,106 @@ async def add_case_action(code: str, body: CaseAction, authorization: TokenHeade
     return await app.state.sessions.change(code, apply)
 
 
+def require_rep(session, token):
+    if authorize(session, token) != "rep":
+        raise HTTPException(403, "Only support can wrap up a call.")
+
+
+@app.get("/api/calls/{code}/wrapup")
+async def wrapup_draft(code: str, outcome: str | None = None, authorization: TokenHeader = None):
+    """The proposed record for this call (for the chosen outcome, if any). Saved records are returned as saved."""
+    code = validate_code(code)
+    session = await app.state.sessions.get(code)
+    require_rep(session, bearer(authorization))
+    if session.get("wrapup"):
+        return {**session["wrapup"], "saved": True, "outcomes": OUTCOMES}
+    customer = await app.state.evidence.customer(session["customer_id"])
+    return {**draft(session, code, customer, now().isoformat(), outcome), "saved": False, "outcomes": OUTCOMES}
+
+
+@app.post("/api/calls/{code}/wrapup")
+async def save_wrapup(code: str, body: WrapUp, authorization: TokenHeader = None):
+    code = validate_code(code)
+    token = bearer(authorization)
+    session = await app.state.sessions.get(code)
+    require_rep(session, token)
+    customer = await app.state.evidence.customer(session["customer_id"])
+    ended_at = now().isoformat()
+
+    def apply(session):
+        require_rep(session, token)
+        if session.get("pending_lookup") and not session.get("wrapup"):
+            raise HTTPException(409, "Agent assist is still checking the last turn. Save again in a moment.")
+        return finalize(session, code, customer, ended_at, body.outcome, body.notes)
+
+    record = await app.state.sessions.change(code, apply)
+    await app.state.sessions.save_history(record)
+    return {**record, "saved": True, "outcomes": OUTCOMES}
+
+
+@app.get("/api/insights")
+async def call_insights(support_key: Annotated[str | None, Header(alias="X-Support-Key")] = None):
+    expected = app.state.support_key
+    if expected is not None and not secrets.compare_digest((support_key or "").encode(), expected.encode()):
+        raise HTTPException(403, "Enter the support access key to see insights.")
+    return insights(await app.state.sessions.recent_history(INSIGHT_CALLS))
+
+
+@app.post("/api/calls/{code}/voice")
+async def voice_signal(code: str, body: VoiceSignal, authorization: TokenHeader = None):
+    code = validate_code(code)
+    token = bearer(authorization)
+    if body.kind != "hangup" and not body.sdp:
+        raise HTTPException(422, "The call setup is missing its connection details.")
+    return await app.state.sessions.change(code, lambda session: signal_voice(session, token, body.kind, body.sdp))
+
+
+async def live_captions(socket, code):
+    """Caption one side of the voice call: every finished phrase becomes a turn and starts a lookup."""
+    if app.state.captions is None:
+        raise HTTPException(503, "Live captions need Google Cloud mode.")
+    start = await asyncio.wait_for(socket.receive_json(), timeout=5)
+    token = bearer("Bearer " + str(start.get("token", "")))
+    authorize(await app.state.sessions.get(code), token)
+    language = start.get("language")
+    rate = start.get("rate")
+    if language not in LANGUAGES or not isinstance(rate, int) or not 8000 <= rate <= 48000:
+        raise HTTPException(422, "Choose a supported language and microphone sample rate.")
+    lookups = set()
+
+    async def on_phrase(text):
+        turn = SpeechTurn(id=uuid4(), language=language, text=text[:MAX_SPEECH_TURN_CHARS])
+        turn_id, request = await save_turn(code, token, turn)
+        task = asyncio.create_task(run_lookup(code, turn_id, request))
+        lookups.add(task)
+        task.add_done_callback(lookups.discard)
+        await socket.send_json({"type": "saved", "id": turn_id})
+
+    await socket.send_json({"type": "ready", "stream_seconds": STREAM_SECONDS})
+    try:
+        async with asyncio.timeout(STREAM_SECONDS + 30):
+            await app.state.captions(socket, language, rate, on_phrase)
+        await socket.send_json({"type": "rollover"})
+    finally:
+        await asyncio.gather(*lookups, return_exceptions=True)
+
+
 @app.websocket("/api/calls/{code}/audio")
 async def audio(socket: WebSocket, code: str):
     await socket.accept()
     try:
-        code = validate_code(code)
-        if not CLOUD:
-            raise HTTPException(503, "Microphones are available in Google Cloud mode.")
-        start = await asyncio.wait_for(socket.receive_json(), timeout=5)
-        token = bearer("Bearer " + str(start.get("token", "")))
-        role = authorize(await app.state.sessions.get(code), token)
-        language = start.get("language")
-        rate = start.get("rate")
-        if language not in LANGUAGES or not isinstance(rate, int) or not 8000 <= rate <= 48000:
-            raise HTTPException(422, "Choose a supported language and microphone sample rate.")
-        turn_id = UUID(start["id"])
-        await socket.send_json({"type": "ready", "speaker": role, "max_seconds": MAX_AUDIO_SECONDS})
-        async with asyncio.timeout(MAX_AUDIO_SECONDS + 30):
-            text = await transcribe(socket, language, rate)
-        if not text:
-            raise HTTPException(422, "No speech was detected. Try again or type a turn.")
-        if len(text) > MAX_SPEECH_TEXT_LENGTH:
-            raise HTTPException(422, "The transcript is too long. Record a shorter turn and try again.")
-        turn, lookup = await record_turn(code, token, SpeechTurn(id=turn_id, language=language, text=text))
-        try:
-            await socket.send_json({"type": "saved"})
-        finally:
-            await run_lookup(code, turn, lookup)
+        await live_captions(socket, validate_code(code))
     except WebSocketDisconnect:
         return
     except Exception as error:
-        logger.warning("Speech turn failed (%s)", type(error).__name__)
+        logger.warning("Live captions failed (%s)", type(error).__name__)
         try:
             await socket.send_json({
                 "type": "error",
+                # An HTTP error (call ended, turn limit) will not fix itself, so the browser stops retrying.
+                "final": isinstance(error, HTTPException),
                 "message": error.detail if isinstance(error, HTTPException)
-                else "The microphone connection failed. Try again or type a turn.",
+                else "Live captions stopped. They will reconnect automatically.",
             })
         except (RuntimeError, WebSocketDisconnect):
             return

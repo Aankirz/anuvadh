@@ -1,0 +1,95 @@
+name: CI
+
+# The required check on main. Checks only: no preview deploy, so this job needs no
+# secrets. It keeps one sticky PR comment with the result.
+on:
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: write # the sticky result comment
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-test.txt
+
+      - name: Set up Node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Backend tests
+        run: |
+          pip install -r requirements-test.txt
+          ANUVADH_MODE=local python -m unittest discover -s tests
+
+      - name: Install frontend
+        working-directory: web
+        run: npm ci
+
+      # High or critical advisories fail.
+      - name: Audit
+        working-directory: web
+        run: npm audit --audit-level high
+
+      - name: Build frontend
+        working-directory: web
+        run: npm run build
+
+      # One comment per PR, updated in place (message-id) on pass and on failure. Fork PRs
+      # get no write token, so they skip it. Branch name and URLs go through env, never
+      # straight into the script.
+      - name: Write result comment
+        if: (success() || failure()) && !github.event.pull_request.head.repo.fork
+        env:
+          STATUS: ${{ job.status }}
+          BRANCH: ${{ github.head_ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          ts_ist=$(TZ='Asia/Kolkata' date +"%b %d, %H:%M IST")
+          short_sha="${HEAD_SHA::7}"
+          if [ "$STATUS" = "success" ]; then
+            heading="### ✅ Build passed"
+            outro="> 🚀 Merging deploys the frontend to production on Vercel."
+          else
+            heading="### ❌ Build failed"
+            outro="> 🔎 See what broke: [the failed run]($RUN_URL)"
+          fi
+          cat > ci_comment.md <<EOF
+          $heading
+
+          | | |
+          |:--|:--|
+          | 📝 **Commit** | [\`$short_sha\`]($PR_URL/commits/$HEAD_SHA) |
+          | 🌿 **Branch** | \`$BRANCH\` |
+          | 🧪 **Checks** | backend tests · audit · frontend build |
+          | 🕐 **Built** | $ts_ist |
+
+          $outro
+          EOF
+
+      - name: Post result comment
+        if: (success() || failure()) && !github.event.pull_request.head.repo.fork
+        uses: mshick/add-pr-comment@8e4927817251f1ff60c001f04568532b38e0b4a0
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+          message-path: ci_comment.md
+          message-id: ci-build

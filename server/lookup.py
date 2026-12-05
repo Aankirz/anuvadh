@@ -1,0 +1,104 @@
+"""Turn a conversation into lookup facts: the intent, the evidence found, and whether the order was missing.
+
+What the rep is told about those facts lives in guidance.py.
+"""
+import asyncio
+
+from .food_safety import food_safety_context
+from .intents import ORDER_ID, REFUND_INTENTS, Intent, current_intent, last_order_id
+
+FOOD_SAFETY_QUERY = "food safety contamination cockroach foreign object supervisor"
+DIRECT_POLICY = {
+    Intent.CHECK_REFUND: ("refunds", "missing delivery refund gold policy"),
+    Intent.REFUND_STATUS: ("refunds", "missing delivery refund gold policy"),
+    Intent.REVIEW_ESCALATION: ("escalation", "supervisor review escalation missing delivery"),
+}
+FOLLOWUPS = {"why", "what next", "what about that order"}
+ORDER_TERMS = ("order", "delivery", "ఆర్డర్", "ಆರ್ಡರ್", "ऑर्डर")
+PROFILE_TERMS = ("profile", "customer tier", "member")
+
+
+def facts(evidence, missing_order=False, intent=None):
+    return {
+        "status": "ready" if evidence or missing_order else "no_match",
+        "evidence": evidence, "intent": intent, "missing_order": missing_order,
+    }
+
+
+def withdrawn(intent=Intent.WITHDRAW_ESCALATION):
+    return {"status": "ready", "evidence": [], "intent": intent, "missing_order": False}
+
+
+def mentioned_order(turns):
+    return last_order_id(turns[-1]["text"]) or last_order_id(" ".join(turn["text"] for turn in turns[:-1]))
+
+
+async def lookup(store, fallback, customer_id, turns):
+    report_index, signal = food_safety_context(turns)
+    if report_index is not None:
+        return await food_safety_lookup(store, customer_id, turns, report_index)
+    if signal == "retracted":
+        return withdrawn(Intent.FOOD_SAFETY_RETRACTED)
+    intent = current_intent(turns)
+    if intent == Intent.WITHDRAW_ESCALATION:
+        return withdrawn()
+    if intent is None and signal == "denied":
+        return facts([])
+    if intent in DIRECT_POLICY or intent == Intent.ORDER_NUMBER:
+        return await direct_lookup(store, customer_id, turns, intent)
+    return await fallback(store, customer_id, turns)
+
+
+async def direct_lookup(store, customer_id, turns, intent):
+    policy_id, query = DIRECT_POLICY.get(intent, (None, None))
+    order, policies, customer = await asyncio.gather(
+        store.order(customer_id, mentioned_order(turns)),
+        store.policies(query) if query else asyncio.sleep(0, []),
+        store.customer(customer_id) if intent in REFUND_INTENTS else asyncio.sleep(0, None),
+    )
+    evidence = [{"kind": "customer", "data": customer}] if customer else []
+    if order:
+        evidence.append({"kind": "order", "data": order})
+    evidence.extend({"kind": "policy", "data": policy} for policy in policies if policy["id"] == policy_id)
+    return facts(evidence, order is None, intent)
+
+
+async def food_safety_lookup(store, customer_id, turns, report_index):
+    requested = last_order_id(" ".join(turn["text"] for turn in turns[:report_index + 1]))
+    order, policies = await asyncio.gather(
+        store.order(customer_id, requested), store.policies(FOOD_SAFETY_QUERY),
+    )
+    if not order:
+        corrected = last_order_id(" ".join(
+            turn["text"] for turn in turns[report_index + 1:] if turn["speaker"] == "customer"
+        ))
+        if corrected and corrected != requested:
+            order = await store.order(customer_id, corrected)
+    evidence = [{"kind": "order", "data": order}] if order else []
+    evidence.extend({"kind": "policy", "data": policy} for policy in policies if policy["id"] == "food-safety")
+    return facts(evidence, order is None, Intent.FOOD_SAFETY)
+
+
+async def keyword_search(store, customer_id, turns):
+    """Local stand-in for Gemini: match policies and order mentions by keyword."""
+    if turns[-1]["speaker"] == "rep":
+        return facts([])
+    current = turns[-1]["text"]
+    prior = " ".join(turn["text"] for turn in turns[:-1] if turn["speaker"] == "customer")
+    query = prior if current.strip(" ?!.").casefold() in FOLLOWUPS else current
+    policies = await store.policies(query)
+    is_order = bool(ORDER_ID.search(current)) or any(term in query.casefold() for term in ORDER_TERMS)
+    profile_requested = any(term in query.casefold() for term in PROFILE_TERMS)
+    if not (policies or is_order or profile_requested):
+        return facts([])
+    profile = await store.customer(customer_id)
+    evidence = [{"kind": "customer", "data": profile}] if profile else []
+    missing_order = False
+    if policies or is_order:
+        order = await store.order(customer_id, last_order_id(current) or last_order_id(prior))
+        if order:
+            evidence.append({"kind": "order", "data": order})
+        else:
+            missing_order = True
+    evidence.extend({"kind": "policy", "data": policy} for policy in policies)
+    return facts(evidence, missing_order)

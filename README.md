@@ -1,6 +1,6 @@
 # Anuvadh
 
-Anuvadh is a two-device customer support demo. Both people can type or capture microphone turns in their chosen language. The rep sees the conversation, order details, relevant company policies, and suggested replies. The rep can confirm a demo refund request or escalation. Demo actions save a case reference for the call.
+Anuvadh is a two-device customer support demo. The rep calls the customer from the browser (a direct browser-to-browser voice call), and each side's speech is captioned live in the chosen language. Typing still works. The rep sees the conversation, order details, relevant company policies, and suggested replies. The rep can confirm a demo refund request or escalation. Demo actions save a case reference for the call.
 
 The company, customer records, orders, and policies in this repo are fictional. Speech turns are shown as transcripts in the spoken language. The two people can hear each other in person or on a separate call.
 
@@ -51,25 +51,26 @@ ANUVADH_MODE=local .venv/bin/python -m uvicorn server.app:app --host 127.0.0.1 -
 4. Send a reply from the support desk. Both tabs should show it. Agent notes, drafts, order facts, and case controls stay on the rep screen.
 5. Rebuild the Next.js frontend after changes to `web/`. Restart Uvicorn after backend changes, or add `--reload` during development. The backend serves the built frontend from `web/out`.
 
-Local mode is for typed and scripted turns. It stores calls in memory, so restarting the server clears them. A phone treats `localhost` as the phone itself. Use the shared **HTTPS** Cloud Run deployment for a two-device microphone test.
+Local mode is for typed and scripted turns. It stores calls in memory, so restarting the server clears them. A phone treats `localhost` as the phone itself. Use the shared **HTTPS** Cloud Run deployment for a two-device voice call.
 
-### Optional cached preview
+## Deploy the frontend to Vercel
 
-If your Windows machine already has these exact packages in its npm cache, you can build a local preview when the registry is unavailable. The standard Next.js build above remains the release build.
+Same setup as simbian-internal-tools. Vercel's Git deploys are off (`web/vercel.json`).
+- **Pull requests** run `.github/workflows/pull-request.yaml`: backend tests, `npm audit` and the frontend build, with no secrets and no preview deploy. One result comment on the PR is updated in place.
+- **A push to `main`** runs `.github/workflows/production.yaml`, which builds and deploys `web/` with the Vercel CLI.
 
-```powershell
-$preview = Join-Path $env:TEMP 'anuvadh-preview-tools'
-New-Item -ItemType Directory -Force -Path $preview | Out-Null
-npm.cmd --prefix $preview install --offline --no-audit --no-fund react@19.2.0 react-dom@19.2.0 esbuild@0.25.12
-node scripts/build-preview.cjs $preview
-```
+The backend stays on Cloud Run. Vercel forwards `/api/*` to it. Live captions connect to it directly, because Vercel does not forward WebSockets.
+
+One-time setup, in the GitHub repository settings (needs admin):
+1. Secrets: `VERCEL_TOKEN`, `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID` (from `vercel link` in `web/`, then `web/.vercel/project.json`).
+2. Variable: `ANUVADH_API_ORIGIN`, the Cloud Run URL, for example `https://anuvadh-xxxx.asia-south1.run.app` (no trailing slash).
 
 ## Use the team’s deployed app
 
 1. Sign in to the [Google Cloud Console](https://console.cloud.google.com/) and select the team’s **anuvadh** project. Copy its actual **project ID** from the project picker.
 2. Open **Cloud Run → Services → anuvadh**. Copy the **Service URL** and add `/support/` to open the rep screen.
 3. Open **Security → Secret Manager → anuvadh-support-key → Versions**. Ask the project owner for permission to access this specific secret if you can see the secret but cannot access its value. Enter the enabled version’s value into **Support access key**. Anyone testing the customer side only needs the join link.
-4. Start a call, click **Copy join link**, and open it on the phone. On each device, select the language you’ll speak, allow microphone access, and tap **Start speaking**. Tap **Finish speaking** after your turn. A turn can last up to 90 seconds.
+4. Start a call, click **Copy join link**, and open it on the phone. On each device, select the language you’ll speak. The rep clicks **Call customer**, the customer taps **Answer**, and both allow microphone access. Each finished phrase appears as a turn and updates Agent assist. Either side can hang up; the rep can call again.
 
    With either Hindi or English selected, you can switch between the two mid-sentence. The live preview comes from Google Speech-to-Text. After you tap **Finish speaking**, Gemini Transcribe checks the complete recording and saves the bilingual result. Hindi can appear in Roman script. Try saying “Maine payment kar diya hai but I still need my refund reference number” and check that both screens show both parts in the saved turn.
 
@@ -179,7 +180,7 @@ gcloud sql databases create anuvadh --instance=INSTANCE_NAME
 gcloud sql users create anuvadh-runtime@PROJECT_ID.iam --instance=INSTANCE_NAME --type=cloud_iam_service_account
 ```
 
-4. Install the cloud Python dependencies and authenticate with ADC. Run `python scripts/seed.py sql` from the repo root, using the project’s virtual environment. Execute the printed SQL as the database owner against `anuvadh`. You can use a PostgreSQL client or Cloud SQL Studio if enabled. The script creates and loads the fictional customer and order tables. It can be run again to update the fixtures.
+4. Install the cloud Python dependencies and authenticate with ADC. Run `python scripts/seed.py` from the repo root, using the project’s virtual environment. Execute the printed SQL as the database owner against `anuvadh`. You can use a PostgreSQL client or Cloud SQL Studio if enabled. The script creates and loads the fictional customer and order tables. It can be run again to update the fixtures.
 5. Grant the runtime user read access, replacing `PROJECT_ID`. Run these statements in the `anuvadh` database.
 
 ```sql
@@ -257,6 +258,9 @@ Start a fresh call for each row. Leave the previous call from both tabs before p
 | Wrong customer’s order | In Srinivas’s call, phone types “Check order QB-1042.” | Lakshmi’s order is hidden and the rep is asked to confirm the number. |
 | Unrelated turn | After an order lookup, phone asks “How far away is Mars?” | Context for the unrelated turn clears. Previously recorded cases remain visible to the rep. |
 | Microphone pause | Say a phrase, pause for 5–8 seconds, say another phrase, then tap **Finish speaking**. Try both roles. | The mic continues through the pause, and both clauses appear in the transcript. |
+| Live call checklist | During any call, watch **Call checklist** in Agent assist while the rep greets, apologises, reads the order number and records the action. | Items tick off as they happen (7/7 for a well-handled call). **Next:** names the first open item. |
+| Wrap up and ticket | After the refund call, end the call or click **Wrap up**. Change the outcome, add a note, then **Save and raise ticket**. | The summary, outcome, ticket (team, priority, reply-within time) and quality score are drafted. Changing the outcome changes the ticket. The desk confirms the saved ticket. |
+| Insights | Open **Insights** after saving a few calls with different outcomes. | Resolution rate, handle time, after-call work time, why calls stay open, coaching focus and languages come from the saved calls. Select a call to see its summary, ticket, checks and transcript. |
 | Privacy and reconnect | Refresh both screens in the same tabs and try the join link in a third browser. | The original tabs resume. The phone has no internal cards or action buttons. A second customer cannot join the same call. |
 
 Test refund and escalation controls with fictional orders only. A case is created when the rep clicks **Confirm**. The app records the demo request and does not transfer money.
@@ -266,7 +270,7 @@ Test refund and escalation controls with fictional orders only. A case is create
 | Symptom | What to check |
 | --- | --- |
 | Support page returns **503** locally | Build the frontend and restart Uvicorn so it mounts `web/out`. |
-| No mic button or access denied | `/api/config` must return cloud mode. Open via HTTPS for testing from a phone. Allow microphone access in the browser and choose the spoken language. |
+| No call button or access denied | `/api/config` must return cloud mode. Open via HTTPS for testing from a phone. Allow microphone access in the browser and choose the spoken language. |
 | Google API returns **403** | Check project selection, enabled APIs, ADC, and quota project. Then check the specific permission for the call that failed. |
 | Cloud SQL login fails | Ensure IAM database auth is enabled, the username matches the ADC or runtime identity, and database grants exist. Confirm the connector can reach the Cloud SQL API and the instance. |
 | Search returns no policy | Verify `SEARCH_SERVING_CONFIG`, check that the script imported the documents, and confirm that indexing has completed. |
@@ -279,10 +283,20 @@ Test refund and escalation controls with fictional orders only. A case is create
 
 | Area | Start here |
 | --- | --- |
-| Rep console, customer page, and case controls | [web/app/desk.js](web/app/desk.js) |
-| Browser recording and PCM capture | [web/app/microphone.js](web/app/microphone.js), [web/public/pcm-worklet.js](web/public/pcm-worklet.js) |
-| API, speech streaming, and call state | [server/app.py](server/app.py), [server/speech.py](server/speech.py), [server/sessions.py](server/sessions.py) |
-| Gemini policy lookup and action decisions | [server/agent.py](server/agent.py), [server/evidence.py](server/evidence.py), [server/cases.py](server/cases.py) |
+| Rep desk and customer call screens | [web/components/desk/rep-desk.jsx](web/components/desk/rep-desk.jsx), [web/components/desk/customer-call.jsx](web/components/desk/customer-call.jsx) |
+| Call state, polling and the reply composer | [web/hooks/use-call-session.js](web/hooks/use-call-session.js), [web/components/desk/conversation.jsx](web/components/desk/conversation.jsx), [web/lib/api.js](web/lib/api.js) |
+| Agent assist panel and case controls | [web/components/desk/agent-panel.jsx](web/components/desk/agent-panel.jsx) |
+| Agent orb (WebGL) | [web/components/agent-orb.jsx](web/components/agent-orb.jsx) |
+| Theme tokens (Vercel / Geist, light and dark) | [web/app/globals.css](web/app/globals.css), shadcn components in [web/components/ui](web/components/ui) |
+| Voice call (browser to browser) | [web/hooks/use-voice-call.js](web/hooks/use-voice-call.js), call setup in [server/sessions.py](server/sessions.py) |
+| Live captions and PCM capture | [web/hooks/use-live-captions.js](web/hooks/use-live-captions.js), [web/public/pcm-worklet.js](web/public/pcm-worklet.js), [server/speech.py](server/speech.py) |
+| API, mode setup, speech streaming, and call state | [server/app.py](server/app.py), [server/speech.py](server/speech.py), [server/sessions.py](server/sessions.py) |
+| Reading intent from the conversation | [server/intents.py](server/intents.py), [server/food_safety.py](server/food_safety.py) |
+| Finding evidence (keyword search locally, Gemini in cloud) | [server/lookup.py](server/lookup.py), [server/gemini.py](server/gemini.py), [server/evidence.py](server/evidence.py) |
+| Advice, reply drafts, and refund/escalation rules | [server/guidance.py](server/guidance.py) |
+| After-call summary, outcome, ticket and QA checks | [server/wrapup.py](server/wrapup.py), [web/components/desk/wrap-up.jsx](web/components/desk/wrap-up.jsx) |
+| Insights over saved calls | [server/insights.py](server/insights.py), [web/components/insights/insights-page.jsx](web/components/insights/insights-page.jsx) |
+| Market research behind the features | [docs/research.md](docs/research.md) |
 | Demo records and policies | [data/](data/), [scripts/](scripts/) |
 | Tests | [tests/](tests/) |
 

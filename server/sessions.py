@@ -6,8 +6,10 @@ from datetime import datetime, timedelta, timezone
 
 from fastapi import HTTPException
 
-from .cases import case_lookup
-from .settings import MAX_TURNS, SESSION_SECONDS
+from .intents import Intent
+
+SESSION_SECONDS = 30 * 60
+MAX_TURNS = 50
 
 
 def now():
@@ -36,20 +38,7 @@ def new_session(customer_id, language, token):
         "tokens": {"rep": token_hash(token)},
         "turns": [],
         "lookup": {"status": "idle"},
-    }
-
-
-def snapshot(session, role):
-    return {
-        "expires_at": session["expires_at"],
-        "customer_language": session["customer_language"],
-        "customer_joined": "customer" in session["tokens"],
-        "turns": session["turns"],
-        **({
-            "lookup": case_lookup(session["lookup"], session.get("case_actions", [])),
-            "case_actions": session.get("case_actions", []),
-            "assist_pending": bool(session.get("pending_lookup")),
-        } if role == "rep" else {}),
+        "version": 0,
     }
 
 
@@ -62,24 +51,30 @@ def join_session(session, token):
     return session["customer_language"]
 
 
-def append_turn(session, token, turn, simulate_customer=False):
-    role = authorize(session, token)
-    if role != "rep" or not simulate_customer:
-        turn["speaker"] = role
+def touch(session):
+    """Sliding expiry: a call stays open while it is in use, so long calls can still be wrapped up."""
+    session["version"] = session.get("version", 0) + 1
+    if session["expires_at"] > now():
+        session["expires_at"] = now() + timedelta(seconds=SESSION_SECONDS)
+
+
+def holds_card(lookup):
+    """An unresolved food-safety report stays on the rep's screen while later turns are checked or fail."""
+    return lookup.get("intent") == Intent.FOOD_SAFETY
+
+
+def append_turn(session, token, turn):
+    """Add the turn as said by the token's role. Returns what the lookup needs, or None for a repeated turn."""
+    turn = {**turn, "speaker": authorize(session, token)}
     if any(previous["id"] == turn["id"] for previous in session["turns"]):
         return None
     if len(session["turns"]) >= MAX_TURNS:
         raise HTTPException(409, "This call reached the turn limit. Start a new call.")
     session["turns"].append(turn)
     session["pending_lookup"] = {"turn_id": turn["id"], "speaker": turn["speaker"]}
-    if turn["speaker"] == "customer" and session["lookup"].get("intent") != "FOOD_SAFETY":
+    if turn["speaker"] == "customer" and not holds_card(session["lookup"]):
         session["lookup"] = {"status": "loading", "turn_id": turn["id"]}
-    turns = copy.deepcopy(session["turns"])
-    model_reports = session.get("model_food_reports", [])
-    for item in turns:
-        if item["id"] in model_reports:
-            item["model_food_report"] = True
-    return session["customer_id"], turns
+    return session["customer_id"], copy.deepcopy(session["turns"])
 
 
 def complete_lookup(session, turn_id, result):
@@ -92,18 +87,59 @@ def complete_lookup(session, turn_id, result):
             return
     elif session["lookup"].get("turn_id") != turn_id or session["lookup"]["status"] != "loading":
         return
-    if result.get("model_food_report"):
-        session.setdefault("model_food_reports", []).append(turn_id)
-        result = {key: value for key, value in result.items() if key != "model_food_report"}
-    if session["lookup"].get("intent") == "FOOD_SAFETY" and result["status"] == "error":
+    if result.get("food_report"):
+        for turn in session["turns"]:
+            if turn["id"] == turn_id:
+                turn["food_report"] = True
+        result = {key: value for key, value in result.items() if key != "food_report"}
+    if holds_card(session["lookup"]) and result["status"] == "error":
         return
     session["lookup"] = {"turn_id": turn_id, **result}
+    intent = result.get("intent")
+    intents = session.setdefault("intents", [])
+    if intent and intent not in intents:
+        intents.append(intent)
+
+
+def signal_voice(session, token, kind, sdp=None):
+    """Relay the browser-to-browser call setup: the rep offers, the customer answers, either side hangs up."""
+    role = authorize(session, token)
+    voice = session.get("voice") or {"state": "idle", "attempt": 0}
+    if kind == "offer":
+        if role != "rep":
+            raise HTTPException(403, "Only support can start the voice call.")
+        session["voice"] = {"state": "ringing", "attempt": voice["attempt"] + 1, "offer": sdp}
+    elif kind == "answer":
+        if role != "customer" or voice["state"] != "ringing":
+            raise HTTPException(409, "There is no incoming call to answer.")
+        session["voice"] = {**voice, "state": "active", "answer": sdp, "started_at": now()}
+    elif voice["state"] in {"ringing", "active"}:
+        session["voice"] = {**voice, "state": "ended", "ended_at": now(), "ended_by": role}
+    return {"attempt": session.get("voice", voice)["attempt"]}
+
+
+def voice_view(session, role):
+    voice = session.get("voice") or {"state": "idle", "attempt": 0}
+    visible = {"state", "attempt", "ended_by", "offer" if role == "customer" else "answer"}
+    return {key: value for key, value in voice.items() if key in visible}
+
+
+MAX_HISTORY = 500
 
 
 class MemorySessions:
     def __init__(self):
         self.sessions = {}
+        self.history = []
         self.lock = asyncio.Lock()
+
+    async def save_history(self, record):
+        async with self.lock:
+            self.history = [record] + [item for item in self.history if item["code"] != record["code"]][:MAX_HISTORY - 1]
+
+    async def recent_history(self, limit):
+        async with self.lock:
+            return copy.deepcopy(self.history[:limit])
 
     async def create(self, code, session):
         async with self.lock:
@@ -119,7 +155,11 @@ class MemorySessions:
 
     async def change(self, code, apply):
         async with self.lock:
-            return apply(self.sessions.get(code))
+            session = self.sessions.get(code)
+            result = apply(session)
+            if session is not None:
+                touch(session)
+            return result
 
 
 class FirestoreSessions:
@@ -129,6 +169,14 @@ class FirestoreSessions:
         self.firestore = firestore
         self.client = firestore.AsyncClient(project=project)
         self.collection = self.client.collection("anuvadh_calls")
+        self.history = self.client.collection("anuvadh_call_history")
+
+    async def save_history(self, record):
+        await self.history.document(record["code"]).set(record, timeout=5)
+
+    async def recent_history(self, limit):
+        query = self.history.order_by("saved_at", direction=self.firestore.Query.DESCENDING).limit(limit)
+        return [snapshot.to_dict() async for snapshot in query.stream(timeout=10)]
 
     async def create(self, code, session):
         from google.api_core.exceptions import AlreadyExists
@@ -150,8 +198,8 @@ class FirestoreSessions:
             session = (await ref.get(transaction=tx, timeout=5)).to_dict()
             result = apply(session)
             if session is not None:
+                touch(session)
                 tx.set(ref, session)
             return result
 
-        transaction = self.client.transaction()
-        return await transact(transaction)
+        return await transact(self.client.transaction())

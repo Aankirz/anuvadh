@@ -1,9 +1,9 @@
 import asyncio
 import json
-import os
-import re
+from pathlib import Path
 
-from .settings import DATA, env
+DATA = Path(__file__).resolve().parents[1] / "data"
+POLICY_FIELDS = ("id", "title", "section", "body")
 
 
 def load(name):
@@ -13,14 +13,21 @@ def load(name):
 CUSTOMERS = load("customers")
 ORDERS = load("orders")
 POLICIES = load("policies")
-ORDER_ID = re.compile(r"\bQB[- ]?\d{4}\b", re.IGNORECASE)
 
 
-def order_id(text):
-    return "QB-" + re.sub(r"\D", "", text) if ORDER_ID.fullmatch(text.strip()) else None
+def policy_fields(row):
+    return {key: str(row[key]) for key in POLICY_FIELDS}
+
+
+CUSTOMER_COLUMNS = "id, name, city, tier, language"
 
 
 class SampleEvidence:
+    """Local stand-in for the database, read from the same fixtures the seed script loads into Cloud SQL."""
+
+    async def customers(self):
+        return sorted(CUSTOMERS, key=lambda row: row["name"])
+
     async def customer(self, customer_id):
         return next((row for row in CUSTOMERS if row["id"] == customer_id), None)
 
@@ -38,47 +45,47 @@ class SampleEvidence:
         ranked = sorted(POLICIES, key=score, reverse=True)
         return [policy_fields(row) for row in ranked if score(row)][:2]
 
-
-def policy_fields(row):
-    return {key: str(row[key]) for key in ("id", "title", "section", "body")}
+    async def close(self):
+        pass
 
 
 class GoogleEvidence:
-    def __init__(self):
+    def __init__(self, *, instance, user, database, serving_config, search_location):
         from google.cloud import discoveryengine_v1
-        from google.cloud.sql.connector import create_async_connector
 
         self.engine = discoveryengine_v1
-        location = os.getenv("SEARCH_LOCATION", "global")
-        options = None if location == "global" else {
-            "api_endpoint": f"{location}-discoveryengine.googleapis.com"
+        options = None if search_location == "global" else {
+            "api_endpoint": f"{search_location}-discoveryengine.googleapis.com"
         }
         self.search = self.engine.SearchServiceAsyncClient(client_options=options)
-        self.serving_config = env("SEARCH_SERVING_CONFIG")
-        self.connect = create_async_connector
+        self.serving_config = serving_config
+        self.database = {"instance_connection_string": instance, "user": user, "db": database}
         self.connector = None
         self.lock = asyncio.Lock()
 
-    async def fetch(self, sql, *args):
+    async def fetch_all(self, sql, *args):
+        from google.cloud.sql.connector import create_async_connector
+
         async with self.lock:
             if self.connector is None:
-                self.connector = await self.connect(refresh_strategy="LAZY")
+                self.connector = await create_async_connector(refresh_strategy="LAZY")
         connection = await self.connector.connect_async(
-            env("CLOUD_SQL_INSTANCE"), "asyncpg",
-            user=env("CLOUD_SQL_USER"), db=env("CLOUD_SQL_DATABASE"),
-            enable_iam_auth=True,
+            driver="asyncpg", enable_iam_auth=True, **self.database,
         )
         try:
-            row = await connection.fetchrow(sql, *args)
-            return dict(row) if row else None
+            return [dict(row) for row in await connection.fetch(sql, *args)]
         finally:
             await connection.close()
 
+    async def fetch(self, sql, *args):
+        rows = await self.fetch_all(sql, *args)
+        return rows[0] if rows else None
+
+    async def customers(self):
+        return await self.fetch_all(f"SELECT {CUSTOMER_COLUMNS} FROM customers ORDER BY name")
+
     async def customer(self, customer_id):
-        return await self.fetch(
-            "SELECT id, name, city, tier, language FROM customers WHERE id = $1",
-            customer_id,
-        )
+        return await self.fetch(f"SELECT {CUSTOMER_COLUMNS} FROM customers WHERE id = $1", customer_id)
 
     async def order(self, customer_id, requested=None):
         order = await self.fetch(
@@ -100,8 +107,12 @@ class GoogleEvidence:
         policies = []
         async for item in response:
             row = dict(item.document.struct_data)
-            if all(row.get(key) for key in ("title", "section", "body")):
+            if all(row.get(key) for key in POLICY_FIELDS[1:]):
                 policies.append(policy_fields({**row, "id": item.document.id}))
             if len(policies) == 3:
                 break
         return policies
+
+    async def close(self):
+        if self.connector is not None:
+            await self.connector.close_async()
