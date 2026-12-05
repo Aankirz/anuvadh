@@ -343,6 +343,8 @@ async def audio(socket: WebSocket, code: str):
         try:
             await socket.send_json({
                 "type": "error",
+                # An HTTP error (call ended, turn limit) will not fix itself, so the browser stops retrying.
+                "final": isinstance(error, HTTPException),
                 "message": error.detail if isinstance(error, HTTPException)
                 else "Live captions stopped. They will reconnect automatically.",
             })

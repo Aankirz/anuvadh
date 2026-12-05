@@ -153,3 +153,16 @@ class Insights(WrapUpFlow):
         rep, _ = self.refund_call()
         self.assertGreaterEqual(self.wrapup(rep, "refund_requested").json()["wrapup_seconds"], 0)
         self.assertIsNotNone(self.client.get("/api/insights").json()["totals"]["avg_wrapup_seconds"])
+
+
+class SlidingExpiryTest(unittest.TestCase):
+    def test_using_a_call_extends_it_but_an_expired_call_stays_closed(self):
+        from datetime import timedelta
+        from server.sessions import now, touch
+
+        live = {"expires_at": now() + timedelta(seconds=5)}
+        touch(live)
+        self.assertGreater(live["expires_at"], now() + timedelta(minutes=29))
+        expired = {"expires_at": now() - timedelta(seconds=1)}
+        touch(expired)
+        self.assertLess(expired["expires_at"], now())

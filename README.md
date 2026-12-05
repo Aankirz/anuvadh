@@ -53,17 +53,6 @@ ANUVADH_MODE=local .venv/bin/python -m uvicorn server.app:app --host 127.0.0.1 -
 
 Local mode is for typed and scripted turns. It stores calls in memory, so restarting the server clears them. A phone treats `localhost` as the phone itself. Use the shared **HTTPS** Cloud Run deployment for a two-device voice call.
 
-### Optional cached preview
-
-If your Windows machine already has these exact packages in its npm cache, you can build a local preview when the registry is unavailable. The standard Next.js build above remains the release build.
-
-```powershell
-$preview = Join-Path $env:TEMP 'anuvadh-preview-tools'
-New-Item -ItemType Directory -Force -Path $preview | Out-Null
-npm.cmd --prefix $preview install --offline --no-audit --no-fund react@19.2.0 react-dom@19.2.0 esbuild@0.25.12
-node scripts/build-preview.cjs $preview
-```
-
 ## Use the team’s deployed app
 
 1. Sign in to the [Google Cloud Console](https://console.cloud.google.com/) and select the team’s **anuvadh** project. Copy its actual **project ID** from the project picker.

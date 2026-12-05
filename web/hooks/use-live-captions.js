@@ -51,11 +51,12 @@ export function useLiveCaptions(call, stream, language, enabled, onSaved) {
           setPreview('');
           onSaved();
         } else if (data.type === 'error') {
+          current.final = data.final;
           setError(data.message);
         }
       };
       current.onclose = () => {
-        if (stopped || current !== socket) return;
+        if (stopped || current.final || current !== socket) return;
         retry = setTimeout(open, RECONNECT_MS);
       };
     }

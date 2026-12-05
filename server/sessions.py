@@ -51,6 +51,13 @@ def join_session(session, token):
     return session["customer_language"]
 
 
+def touch(session):
+    """Sliding expiry: a call stays open while it is in use, so long calls can still be wrapped up."""
+    session["version"] = session.get("version", 0) + 1
+    if session["expires_at"] > now():
+        session["expires_at"] = now() + timedelta(seconds=SESSION_SECONDS)
+
+
 def holds_card(lookup):
     """An unresolved food-safety report stays on the rep's screen while later turns are checked or fail."""
     return lookup.get("intent") == Intent.FOOD_SAFETY
@@ -151,7 +158,7 @@ class MemorySessions:
             session = self.sessions.get(code)
             result = apply(session)
             if session is not None:
-                session["version"] = session.get("version", 0) + 1
+                touch(session)
             return result
 
 
@@ -191,7 +198,7 @@ class FirestoreSessions:
             session = (await ref.get(transaction=tx, timeout=5)).to_dict()
             result = apply(session)
             if session is not None:
-                session["version"] = session.get("version", 0) + 1
+                touch(session)
                 tx.set(ref, session)
             return result
 
