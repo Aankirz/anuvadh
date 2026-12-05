@@ -1,0 +1,164 @@
+'use client';
+
+import { useState } from 'react';
+import { Check, Copy, LoaderCircle, LogOut } from 'lucide-react';
+import { AgentOrb } from '@/components/agent-orb';
+import { AppHeader } from '@/components/app-header';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { request } from '@/lib/api';
+import { useCallSession } from '@/hooks/use-call-session';
+import { AgentPanel } from './agent-panel';
+import { CallButtons, CallStatus, LanguageSelect, isOnCall } from './call-controls';
+import { Composer, Transcript } from './conversation';
+import { LoadingScreen, ServerError } from './screen-states';
+
+function initials(name) {
+  return name.split(' ').map(part => part[0]).slice(0, 2).join('');
+}
+
+function StartCall({ config, onEnter, ended }) {
+  const [selected, setSelected] = useState('');
+  const [supportKey, setSupportKey] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(ended);
+  const customer = selected || config.customers[0]?.id || '';
+
+  async function submit(event) {
+    event.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      onEnter(await request('/calls', { body: { customer_id: customer, support_key: supportKey } }));
+    } catch (problem) {
+      setError(problem.message);
+      setBusy(false);
+    }
+  }
+
+  return <main className="mx-auto grid w-full max-w-5xl flex-1 items-center gap-12 px-4 py-12 sm:px-6 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+    <form onSubmit={submit} className="flex max-w-sm flex-col gap-6">
+      <div className="flex flex-col gap-2">
+        <h1 className="text-3xl font-semibold tracking-tight">Start a support call</h1>
+        <p className="text-muted-foreground text-pretty">Pick the customer. The agent loads their orders and your policies as you talk.</p>
+      </div>
+      <div className="flex flex-col gap-2">
+        <Label htmlFor="customer">Customer</Label>
+        <Select value={customer} onValueChange={setSelected}>
+          <SelectTrigger id="customer" className="h-auto w-full py-2"><SelectValue placeholder="No customers found" /></SelectTrigger>
+          <SelectContent>
+            {config.customers.map(row => <SelectItem key={row.id} value={row.id}>
+              <span className="flex flex-col items-start">
+                <span className="font-medium">{row.name}</span>
+                <span className="text-xs text-muted-foreground">{row.city} · {config.languages[row.language] ?? row.language} · {row.tier}</span>
+              </span>
+            </SelectItem>)}
+          </SelectContent>
+        </Select>
+      </div>
+      {config.mode === 'cloud' && <div className="flex flex-col gap-2">
+        <Label htmlFor="support-key">Support access key</Label>
+        <Input id="support-key" type="password" autoComplete="off" required value={supportKey} onChange={event => setSupportKey(event.target.value)} />
+      </div>}
+      <Button size="lg" disabled={busy || !customer}>{busy && <LoaderCircle className="animate-spin" />}Open call</Button>
+      {error && <p className="text-sm text-destructive" role="alert">{error}</p>}
+    </form>
+    <div className="relative hidden aspect-square w-full max-w-md justify-self-center md:block" aria-hidden="true">
+      <AgentOrb state="idle" className="size-full" />
+    </div>
+  </main>;
+}
+
+function CopyLink({ code }) {
+  const [copied, setCopied] = useState(false);
+  async function copy() {
+    const url = new URL('/customer/', location.href);
+    url.searchParams.set('code', code);
+    try {
+      await navigator.clipboard.writeText(url.href);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1600);
+    } catch {
+      setCopied(false);
+    }
+  }
+  return <Tooltip>
+    <TooltipTrigger asChild>
+      <button type="button" onClick={copy}
+        className="group flex items-center gap-2 rounded-lg border px-2.5 py-1 text-left outline-none transition-colors hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50">
+        <span className="flex flex-col leading-tight">
+          <span className="text-[0.6875rem] text-muted-foreground">Call code</span>
+          <span className="font-mono text-sm font-medium tracking-[0.14em]">{code}</span>
+        </span>
+        {copied ? <Check className="size-4 text-success" /> : <Copy className="size-4 text-muted-foreground group-hover:text-foreground" />}
+      </button>
+    </TooltipTrigger>
+    <TooltipContent>{copied ? 'Join link copied' : 'Copy the customer join link'}</TooltipContent>
+  </Tooltip>;
+}
+
+function CallBar({ session }) {
+  const { config, desk, voice, captions, language, setLanguage, leave } = session;
+  const { call, state } = desk;
+  return <div className="flex flex-wrap items-center gap-x-6 gap-y-3 border-b px-4 py-3 sm:px-6">
+    <div className="flex min-w-0 items-center gap-3">
+      <span className="grid size-10 shrink-0 place-items-center rounded-full bg-muted text-sm font-medium">{initials(call.customer.name)}</span>
+      <div className="min-w-0">
+        <p className="truncate font-medium leading-tight">{call.customer.name}</p>
+        <CallStatus voice={voice} role="rep" customerJoined={state?.customer_joined} className="text-muted-foreground" />
+      </div>
+    </div>
+    <div className="ml-auto flex flex-wrap items-center gap-2">
+      <CopyLink code={call.code} />
+      <label className="sr-only" htmlFor="rep-language">You speak</label>
+      <LanguageSelect id="rep-language" value={language} onChange={setLanguage} languages={config.languages} />
+      <CallButtons voice={voice} role="rep" canCall={state?.customer_joined} />
+      <Tooltip>
+        <TooltipTrigger asChild><Button variant="ghost" size="icon-sm" aria-label="Leave call" onClick={() => leave()}><LogOut /></Button></TooltipTrigger>
+        <TooltipContent>Leave call</TooltipContent>
+      </Tooltip>
+    </div>
+    {(voice.error || captions.error || desk.connection) && <p role="alert" className="basis-full text-sm text-warning">
+      {voice.error || captions.error || desk.connection}
+    </p>}
+  </div>;
+}
+
+function Desk({ session }) {
+  const { config, desk, voice, captions, language } = session;
+  const onCall = isOnCall(voice);
+  const emptyText = config.mode === 'cloud'
+    ? 'Call the customer. Their words appear here as live captions.'
+    : 'Local demo: captions need Google Cloud. The customer can type from their screen.';
+  return <div className="flex min-h-0 w-full flex-1 flex-col">
+    <CallBar session={session} />
+    <div className="grid min-h-0 flex-1 lg:grid-cols-[minmax(0,1fr)_minmax(360px,0.9fr)]">
+      <section aria-label="Conversation" className="flex min-h-[420px] flex-col lg:min-h-0 lg:border-r">
+        <Transcript className="flex-1" turns={desk.state?.turns} viewer="rep" languages={config.languages}
+          preview={captions.preview} previewLanguage={language} emptyText={emptyText} />
+        <div className="border-t p-4 sm:px-6">
+          <Composer call={desk.call} language={language} maxChars={config.max_turn_chars}
+            placeholder="Type a reply to the customer" onSent={desk.refresh} />
+        </div>
+      </section>
+      <AgentPanel className="border-t lg:border-t-0" call={desk.call} mode={config.mode} state={desk.state} onCall={onCall}
+        streams={[voice.stream, voice.remoteStream]} onRecorded={desk.refresh} />
+    </div>
+  </div>;
+}
+
+export default function RepDesk() {
+  const session = useCallSession('rep');
+  const { config, configError, retryConfig, desk, voice } = session;
+  return <div className="flex h-dvh flex-col">
+    <audio ref={voice.audio} autoPlay />
+    <AppHeader section="Support desk" mode={config?.mode} />
+    {configError ? <ServerError message={configError} onRetry={retryConfig} />
+      : !config ? <LoadingScreen />
+        : !desk.call ? <StartCall config={config} onEnter={desk.enter} ended={desk.ended} />
+          : <Desk session={session} />}
+  </div>;
+}

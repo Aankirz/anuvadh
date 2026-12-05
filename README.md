@@ -279,10 +279,13 @@ Test refund and escalation controls with fictional orders only. A case is create
 
 | Area | Start here |
 | --- | --- |
-| Call screens, polling, and the reply composer | [web/app/desk.js](web/app/desk.js), [web/app/api.js](web/app/api.js) |
-| Agent assist panel and case controls | [web/app/assist.js](web/app/assist.js) |
-| Voice call (browser to browser) | [web/app/voice.js](web/app/voice.js), call setup in [server/sessions.py](server/sessions.py) |
-| Live captions and PCM capture | [web/app/captions.js](web/app/captions.js), [web/public/pcm-worklet.js](web/public/pcm-worklet.js), [server/speech.py](server/speech.py) |
+| Rep desk and customer call screens | [web/components/desk/rep-desk.jsx](web/components/desk/rep-desk.jsx), [web/components/desk/customer-call.jsx](web/components/desk/customer-call.jsx) |
+| Call state, polling and the reply composer | [web/hooks/use-call-session.js](web/hooks/use-call-session.js), [web/components/desk/conversation.jsx](web/components/desk/conversation.jsx), [web/lib/api.js](web/lib/api.js) |
+| Agent assist panel and case controls | [web/components/desk/agent-panel.jsx](web/components/desk/agent-panel.jsx) |
+| Agent orb (WebGL) | [web/components/agent-orb.jsx](web/components/agent-orb.jsx) |
+| Theme tokens (Vercel / Geist, light and dark) | [web/app/globals.css](web/app/globals.css), shadcn components in [web/components/ui](web/components/ui) |
+| Voice call (browser to browser) | [web/hooks/use-voice-call.js](web/hooks/use-voice-call.js), call setup in [server/sessions.py](server/sessions.py) |
+| Live captions and PCM capture | [web/hooks/use-live-captions.js](web/hooks/use-live-captions.js), [web/public/pcm-worklet.js](web/public/pcm-worklet.js), [server/speech.py](server/speech.py) |
 | API, mode setup, speech streaming, and call state | [server/app.py](server/app.py), [server/speech.py](server/speech.py), [server/sessions.py](server/sessions.py) |
 | Reading intent from the conversation | [server/intents.py](server/intents.py), [server/food_safety.py](server/food_safety.py) |
 | Finding evidence (keyword search locally, Gemini in cloud) | [server/lookup.py](server/lookup.py), [server/gemini.py](server/gemini.py), [server/evidence.py](server/evidence.py) |

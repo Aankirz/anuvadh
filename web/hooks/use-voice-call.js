@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { request } from './api';
+import { request } from '@/lib/api';
 
 // Public STUN only: calls between networks that block direct connections would also need a TURN server.
 const ICE_SERVERS = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }];
@@ -44,6 +44,7 @@ export function useVoiceCall(call, role, voice) {
   const audio = useRef(null);
   const [stage, setStage] = useState('idle');
   const [stream, setStream] = useState(null);
+  const [remoteStream, setRemoteStream] = useState(null);
   const [muted, setMuted] = useState(false);
   const [error, setError] = useState('');
 
@@ -53,6 +54,7 @@ export function useVoiceCall(call, role, voice) {
     current?.connection.close();
     current?.stream.getTracks().forEach(track => track.stop());
     setStream(null);
+    setRemoteStream(null);
     setMuted(false);
     setStage(nextStage);
   }, []);
@@ -66,6 +68,7 @@ export function useVoiceCall(call, role, voice) {
     microphone.getTracks().forEach(track => connection.addTrack(track, microphone));
     connection.ontrack = event => {
       if (audio.current) audio.current.srcObject = event.streams[0];
+      setRemoteStream(event.streams[0]);
     };
     connection.onconnectionstatechange = () => {
       if (session.current?.connection !== connection) return;
@@ -134,5 +137,5 @@ export function useVoiceCall(call, role, voice) {
   }
 
   const incoming = role === 'customer' && voice?.state === 'ringing' && !session.current;
-  return { stage, incoming, stream, muted, error, audio, start, answer, hangUp, toggleMute };
+  return { stage, incoming, stream, remoteStream, muted, error, audio, start, answer, hangUp, toggleMute };
 }
