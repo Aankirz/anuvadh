@@ -164,6 +164,22 @@ function CopyLink({ code }) {
   </Tooltip>;
 }
 
+/** Leaving drops the rep's access to the call, so an unsaved conversation asks once before it is lost. */
+function LeaveButton({ unsaved, onLeave }) {
+  const [confirming, setConfirming] = useState(false);
+  if (confirming) return <span role="group" aria-label="Leave without saving?" className="flex items-center gap-1 text-sm">
+    <span className="px-1 text-muted-foreground">Leave without saving?</span>
+    <Button size="sm" variant="destructive" onClick={onLeave}>Leave</Button>
+    <Button size="sm" variant="ghost" autoFocus onClick={() => setConfirming(false)}>Stay</Button>
+  </span>;
+  return <Tooltip>
+    <TooltipTrigger asChild>
+      <Button variant="ghost" size="icon-sm" aria-label="Leave call" onClick={() => unsaved ? setConfirming(true) : onLeave()}><LogOut /></Button>
+    </TooltipTrigger>
+    <TooltipContent>Leave call</TooltipContent>
+  </Tooltip>;
+}
+
 function CallBar({ session, wrapping, onWrapUp }) {
   const { config, desk, voice, captions, language, setLanguage, leave } = session;
   const { call, state } = desk;
@@ -184,10 +200,7 @@ function CallBar({ session, wrapping, onWrapUp }) {
       <CallButtons voice={voice} role="rep" canCall={state?.customer_joined} quiet={afterCall} />
       {!isOnCall(voice) && !wrapping && state?.turns.length > 0 &&
         <Button size="sm" variant={afterCall ? 'default' : 'outline'} onClick={onWrapUp}><ClipboardCheck />Wrap up</Button>}
-      <Tooltip>
-        <TooltipTrigger asChild><Button variant="ghost" size="icon-sm" aria-label="Leave call" onClick={() => leave()}><LogOut /></Button></TooltipTrigger>
-        <TooltipContent>Leave call</TooltipContent>
-      </Tooltip>
+      <LeaveButton unsaved={state?.turns.length > 0} onLeave={() => leave()} />
     </div>
     {(voice.error || captions.error || desk.connection) && <p role="alert" className="basis-full text-sm text-warning">
       {voice.error || captions.error || desk.connection}
