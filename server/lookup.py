@@ -5,14 +5,16 @@ What the rep is told about those facts lives in guidance.py.
 import asyncio
 
 from .food_safety import food_safety_context, food_safety_signal
-from .intents import ORDER_ID, REFUND_INTENTS, Intent, current_intent, keyword_intent, last_order_id
+from .intents import ORDER_ID, REFUND_INTENTS, Intent, current_intent, is_pleasantry, keyword_intent, last_order_id
 
 FOOD_SAFETY_QUERY = "food safety contamination cockroach foreign object supervisor"
 DIRECT_POLICY = {
     Intent.CHECK_REFUND: ("refunds", "missing delivery refund gold policy"),
     Intent.REFUND_STATUS: ("refunds", "missing delivery refund gold policy"),
     Intent.REVIEW_ESCALATION: ("escalation", "supervisor review escalation missing delivery"),
+    Intent.CHECK_DELIVERY: ("missing-delivery", "missing delivery"),
 }
+NOT_YET_DUE = {Intent.CHECK_DELIVERY, Intent.CHECK_REFUND, Intent.REFUND_STATUS}
 FOLLOWUPS = {"why", "what next", "what about that order"}
 ORDER_TERMS = ("order", "delivery", "ఆర్డర్", "ಆರ್ಡರ್", "ऑर्डर")
 PROFILE_TERMS = ("profile", "customer tier", "member")
@@ -49,6 +51,10 @@ def mentioned_order(turns):
 async def lookup(store, fallback, customer_id, turns):
     """Evidence for the latest turn; an order number not on this customer's account is named, never fetched."""
     result = await find_evidence(store, fallback, customer_id, turns)
+    order = next((item["data"] for item in result.get("evidence", []) if item["kind"] == "order"), None)
+    # A missing-order complaint about an order still on its way is a status question, not a refund.
+    if order and order.get("status") == "Out for delivery" and result.get("intent") in NOT_YET_DUE:
+        result = {**result, "intent": Intent.ORDER_IN_TRANSIT}
     requested = last_order_id(turns[-1]["text"])
     if result.get("missing_order") and requested:
         return {**result, "unknown_order": requested}
@@ -64,6 +70,8 @@ async def find_evidence(store, fallback, customer_id, turns):
         if earlier := earlier_case_intent(turns):
             return await direct_lookup(store, customer_id, turns, earlier)
         return withdrawn(Intent.FOOD_SAFETY_RETRACTED)
+    if turns[-1]["speaker"] == "customer" and is_pleasantry(turns[-1]["text"]):
+        return facts([])
     intent = current_intent(turns)
     if intent == Intent.WITHDRAW_ESCALATION:
         return withdrawn()
