@@ -93,8 +93,22 @@ function Avatar({ voice }) {
   </div>;
 }
 
+function CallEnded({ closed, onDone }) {
+  const ticket = closed.ticket;
+  return <main className="mx-auto flex w-full max-w-sm flex-1 flex-col justify-center gap-6 px-4 py-12" role="status">
+    <div className="flex flex-col gap-2">
+      <h1 className="text-3xl font-semibold tracking-tight">Your call has ended</h1>
+      <p className="text-pretty text-muted-foreground">{ticket
+        ? <>The {ticket.team} team will reply within {ticket.sla_hours} hours. Your reference is <span className="font-mono text-foreground">{ticket.id}</span>.</>
+        : 'Thanks for calling QuickBite Support.'}</p>
+    </div>
+    <Button size="lg" variant="outline" onClick={onDone}>Done</Button>
+  </main>;
+}
+
 function OnCall({ session }) {
   const { config, desk, voice, captions, language, setLanguage, leave } = session;
+  if (desk.state?.closed) return <CallEnded closed={desk.state.closed} onDone={() => leave()} />;
   const turns = desk.state?.turns.slice(-RECENT_TURNS);
   return <main className="mx-auto flex w-full max-w-md min-h-0 flex-1 flex-col px-4 pb-6 pt-10">
     <div className="flex flex-col items-center gap-4 text-center">

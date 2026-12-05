@@ -230,3 +230,12 @@ class InsightLanguages(WrapUpFlow):
         rep, _ = self.refund_call()
         self.wrapup(rep, "refund_requested")
         self.assertEqual(self.client.get("/api/insights").json()["languages"][0]["label"], "English")
+
+
+class CustomerSeesTheEnd(WrapUpFlow):
+    def test_saving_tells_the_customer_the_call_ended_and_which_ticket_follows(self):
+        rep, customer = self.refund_call()
+        self.assertIsNone(self.view(customer)["closed"])
+        self.wrapup(rep, "refund_requested", "internal note")
+        closed = self.view(customer)["closed"]
+        self.assertEqual(set(closed["ticket"]), {"id", "team", "sla_hours"})

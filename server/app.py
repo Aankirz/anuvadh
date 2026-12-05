@@ -141,6 +141,14 @@ def bearer(authorization):
     return token
 
 
+def closed_view(session):
+    """Once the rep saves the wrap-up, both sides learn the call is over and which ticket follows (no internal notes)."""
+    if not (record := session.get("wrapup")):
+        return None
+    ticket = record.get("ticket")
+    return {"ticket": ticket and {key: ticket[key] for key in ("id", "team", "sla_hours")}}
+
+
 def snapshot(session, role):
     view = {
         "version": session.get("version", 0),
@@ -149,6 +157,7 @@ def snapshot(session, role):
         "customer_joined": "customer" in session["tokens"],
         "turns": [{key: turn[key] for key in TURN_FIELDS} for turn in session["turns"]],
         "voice": voice_view(session, role),
+        "closed": closed_view(session),
     }
     if role != "rep":
         return view
