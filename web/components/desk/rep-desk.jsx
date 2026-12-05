@@ -105,7 +105,6 @@ function StartCall({ config, onEnter, ended, saved }) {
         : <div className="flex flex-col gap-2">
           <Label htmlFor="support-key">Support access key</Label>
           <Input id="support-key" type="password" autoComplete="off" required value={supportKey} onChange={event => setSupportKey(event.target.value)} />
-          <p className="text-xs text-muted-foreground">Asked once. This browser remembers it.</p>
         </div>)}
       <Button size="lg" disabled={busy || !customer}>{busy && <LoaderCircle className="animate-spin" />}Open call</Button>
       {error && <p className="text-sm text-destructive" role="alert">{error}</p>}
