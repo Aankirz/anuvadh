@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { Check, ClipboardCheck, Copy, LoaderCircle, LogOut } from 'lucide-react';
+import { Check, ClipboardCheck, Copy, KeyRound, LoaderCircle, LogOut } from 'lucide-react';
 import { AgentOrb } from '@/components/agent-orb';
 import { AppHeader } from '@/components/app-header';
 import { Button } from '@/components/ui/button';
@@ -10,6 +10,7 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { request } from '@/lib/api';
+import { forgetSupportKey, saveSupportKey, savedSupportKey } from '@/lib/support-key';
 import { useCallSession } from '@/hooks/use-call-session';
 import { AgentPanel } from './agent-panel';
 import { CallButtons, CallStatus, LanguageSelect, isOnCall } from './call-controls';
@@ -30,6 +31,13 @@ function CustomerInitials({ name }) {
 function StartCall({ config, onEnter, ended, saved }) {
   const [selected, setSelected] = useState('');
   const [supportKey, setSupportKey] = useState('');
+  // A key that worked once is remembered in this browser, so reps enter it only once.
+  const [keySaved, setKeySaved] = useState(false);
+  useEffect(() => {
+    const key = savedSupportKey();
+    setSupportKey(key);
+    setKeySaved(Boolean(key));
+  }, []);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(ended);
   const customer = selected || config.customers[0]?.id || '';
@@ -41,11 +49,20 @@ function StartCall({ config, onEnter, ended, saved }) {
     setBusy(true);
     setError('');
     try {
-      onEnter(await request('/calls', { body: { customer_id: customer, support_key: supportKey } }));
+      const call = await request('/calls', { body: { customer_id: customer, support_key: supportKey } });
+      if (config.mode === 'cloud') saveSupportKey(supportKey);
+      onEnter(call);
     } catch (problem) {
+      if (problem.status === 403) forgetKey();
       setError(problem.message);
       setBusy(false);
     }
+  }
+
+  function forgetKey() {
+    forgetSupportKey();
+    setSupportKey('');
+    setKeySaved(false);
   }
 
   return <main className="mx-auto grid w-full max-w-5xl flex-1 items-center gap-12 px-4 py-12 sm:px-6 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
@@ -80,10 +97,16 @@ function StartCall({ config, onEnter, ended, saved }) {
           </SelectContent>
         </Select>
       </div>
-      {config.mode === 'cloud' && <div className="flex flex-col gap-2">
-        <Label htmlFor="support-key">Support access key</Label>
-        <Input id="support-key" type="password" autoComplete="off" required value={supportKey} onChange={event => setSupportKey(event.target.value)} />
-      </div>}
+      {config.mode === 'cloud' && (keySaved
+        ? <p className="flex items-center gap-2 text-sm text-muted-foreground">
+          <KeyRound className="size-4" />Support access key saved on this browser.
+          <Button type="button" variant="link" size="sm" className="h-auto px-0" onClick={forgetKey}>Forget</Button>
+        </p>
+        : <div className="flex flex-col gap-2">
+          <Label htmlFor="support-key">Support access key</Label>
+          <Input id="support-key" type="password" autoComplete="off" required value={supportKey} onChange={event => setSupportKey(event.target.value)} />
+          <p className="text-xs text-muted-foreground">Asked once. This browser remembers it.</p>
+        </div>)}
       <Button size="lg" disabled={busy || !customer}>{busy && <LoaderCircle className="animate-spin" />}Open call</Button>
       {error && <p className="text-sm text-destructive" role="alert">{error}</p>}
       {saved && !error && <p className="flex items-center gap-2 text-sm text-success" role="status">
