@@ -241,7 +241,7 @@ export function AgentPanel({ call, mode, state, onCall, streams, onRecorded, cla
       <Checklist items={state?.checklist} />
       <Evidence items={lookup?.evidence} />
       {orbState === 'idle' && !lookup?.evidence?.length && <ol className="flex flex-col gap-3 text-sm text-muted-foreground">
-        {['Call the customer, or wait for them to type.', 'The agent listens and fetches their order and the matching policy.', 'Follow the recommended action and record it here.'].map((step, index) =>
+        {[mode === 'cloud' ? 'Call the customer when they have joined.' : 'Wait for the customer to type.', 'The agent listens and fetches their order and the matching policy.', 'Follow the recommended action and record it here.'].map((step, index) =>
           <li key={step} className="flex gap-3"><span className="grid size-5 shrink-0 place-items-center rounded-full border font-mono text-[0.6875rem]">{index + 1}</span>{step}</li>)}
       </ol>}
     </div>
