@@ -1,6 +1,7 @@
 """Manager view over saved calls: how many resolve, why the rest don't, and where reps need coaching."""
 from collections import Counter
 
+from .intents import LANGUAGES
 from .wrapup import OUTCOMES
 
 RESOLVED = {"resolved", "refund_requested"}
@@ -45,7 +46,7 @@ def insights(calls):
         "intents": ranked(Counter(call["intent_label"] for call in talked), total),
         "unresolved_reasons": ranked(Counter(call["reason"] for call in unresolved if call["reason"]), len(unresolved)),
         "coaching": ranked(failed_checks, total),
-        "languages": ranked(Counter(language for call in talked for language in call["languages"]), total),
+        "languages": ranked(Counter(LANGUAGES.get(language, language) for call in talked for language in call["languages"]), total),
         "calls": [{key: call.get(key) for key in (
             "code", "customer", "intent_label", "outcome", "reason", "duration_seconds", "wrapup_seconds", "ended_at", "ticket", "qa", "summary",
             "notes", "overridden", "case_actions", "turns", "intent",
