@@ -281,7 +281,6 @@ class ReadableValidationErrors(WrapUpFlow):
         self.assertEqual(response.status_code, 422)
         self.assertIsInstance(response.json()["detail"], str)
         self.assertNotIn("aaaa", response.text)
-||||||| parent of 140a645 (fix: wrap-up keeps the order and still scores a skipped action after a closing thanks)
 
 
 class ClosingThanksKeepsTheCase(WrapUpFlow):
