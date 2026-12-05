@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ChevronRight, Circle, CircleCheck, CornerDownLeft, FileText, LoaderCircle, Package, ShieldAlert, UserRound } from 'lucide-react';
 import { AgentOrb } from '@/components/agent-orb';
 import { Button } from '@/components/ui/button';
@@ -9,6 +9,7 @@ import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/utils';
 import { recordAction } from '@/hooks/use-call-session';
+import { AgentActivity } from './agent-activity';
 import { USE_REPLY_EVENT } from './conversation';
 
 const money = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 });
@@ -17,7 +18,7 @@ const ACTION_LABELS = { refund: 'Initiate refund', escalate: 'Escalate to superv
 const STATE_LABELS = {
   idle: ['Standing by', 'Advice appears after the customer speaks.'],
   listening: ['Listening', 'Following the conversation.'],
-  thinking: ['Thinking', 'Checking the order, customer and policies.'],
+  thinking: ['Thinking', null],
   ready: ['Advice ready', null],
   alert: ['Needs attention', null],
 };
@@ -52,8 +53,10 @@ function AgentHeader({ state, mode, streams }) {
   </div>;
 }
 
-function NextStep({ lookup, state }) {
-  return <section aria-labelledby="next-step" className="flex flex-col gap-3">
+/** Advice for one turn. A new turn's advice settles in; stale advice dims while the next lookup runs. */
+function NextStep({ lookup, state, stale }) {
+  return <section aria-labelledby="next-step" aria-busy={stale}
+    className={cn('flex flex-col gap-3 animate-advice-in transition-opacity duration-300', stale && 'opacity-55')}>
     <h3 id="next-step" className={cn('flex items-center gap-1.5 text-xs font-medium uppercase tracking-wider',
       state === 'alert' ? 'text-destructive' : 'text-muted-foreground')}>
       {state === 'alert' && <ShieldAlert className="size-3.5" />}
@@ -177,13 +180,30 @@ function Evidence({ items }) {
 }
 
 function Thinking() {
-  return <div className="flex flex-col gap-3" aria-hidden="true">
+  return <div className="-mt-4 flex flex-col gap-3" aria-hidden="true">
     <Skeleton className="h-3 w-28" /><Skeleton className="h-5 w-full" /><Skeleton className="h-5 w-4/5" />
     <Skeleton className="mt-2 h-24 w-full rounded-xl" />
   </div>;
 }
 
-/** The agent beside the call: its state, the next step, case actions and the facts behind them. */
+/** One check. When it flips to done during the call, the mark pops, the tick draws and the row glows once. */
+function ChecklistItem({ item }) {
+  const wasPassed = useRef(item.passed);
+  const [justPassed, setJustPassed] = useState(false);
+  useEffect(() => {
+    if (item.passed && !wasPassed.current) setJustPassed(true);
+    wasPassed.current = item.passed;
+  }, [item.passed]);
+
+  return <li className="relative flex items-center gap-2">
+    {justPassed && <span aria-hidden="true" className="absolute -inset-x-1.5 -inset-y-0.5 rounded-md bg-success/12 animate-row-flash" />}
+    {item.passed
+      ? <CircleCheck className={cn('relative size-4 shrink-0 text-success', justPassed && 'check-draw animate-check-pop')} aria-label="Done" />
+      : <Circle className="relative size-4 shrink-0 text-muted-foreground/60" aria-label="To do" />}
+    <span className={cn('relative transition-colors duration-300', item.passed && 'text-muted-foreground')}>{item.label}</span>
+  </li>;
+}
+
 /** Live call checklist: the same checks QA runs after the call, so the rep can close gaps now. */
 function Checklist({ items }) {
   if (!items?.length) return null;
@@ -192,20 +212,18 @@ function Checklist({ items }) {
   return <section aria-labelledby="checklist-title" className="flex flex-col gap-3">
     <div className="flex items-baseline justify-between">
       <h3 id="checklist-title" className="text-xs font-medium uppercase tracking-wider text-muted-foreground">Call checklist</h3>
-      <span className="font-mono text-xs tabular-nums text-muted-foreground">{done}/{items.length}</span>
+      <span className="font-mono text-xs tabular-nums text-muted-foreground" aria-live="polite">
+        {done}/{items.length}<span className="sr-only"> done</span>
+      </span>
     </div>
     <ul className="grid grid-cols-1 gap-x-4 gap-y-2 text-sm sm:grid-cols-2">
-      {items.map(item => <li key={item.key} className="flex items-center gap-2">
-        {item.passed
-          ? <CircleCheck className="size-4 shrink-0 text-success" aria-label="Done" />
-          : <Circle className="size-4 shrink-0 text-muted-foreground/60" aria-label="To do" />}
-        <span className={item.passed ? 'text-muted-foreground' : ''}>{item.label}</span>
-      </li>)}
+      {items.map(item => <ChecklistItem key={item.key} item={item} />)}
     </ul>
     {next?.tip && <p className="text-sm text-muted-foreground"><span className="font-medium text-foreground">Next: </span>{next.tip}</p>}
   </section>;
 }
 
+/** The agent beside the call: its state, the next step, case actions and the facts behind them. */
 export function AgentPanel({ call, mode, state, onCall, streams, onRecorded, className }) {
   const lookup = state?.lookup;
   const pending = state?.assist_pending;
@@ -215,9 +233,10 @@ export function AgentPanel({ call, mode, state, onCall, streams, onRecorded, cla
   return <aside aria-label="Agent assist" className={cn('flex min-h-0 flex-col bg-surface', className)}>
     <AgentHeader state={orbState} mode={mode} streams={streams} />
     <div className="flex min-h-0 flex-1 flex-col gap-7 overflow-y-auto overscroll-contain p-5">
+      <AgentActivity working={orbState === 'thinking'} evidence={ready ? lookup.evidence : null} />
       {orbState === 'thinking' && !ready && <Thinking />}
       {note && <p className="text-sm text-muted-foreground">{note}</p>}
-      {ready && <NextStep lookup={lookup} state={orbState} />}
+      {ready && <NextStep key={lookup.turn_id} lookup={lookup} state={orbState} stale={pending} />}
       <CaseActions lookup={lookup} call={call} pending={pending} records={state?.case_actions} onRecorded={onRecorded} />
       <Checklist items={state?.checklist} />
       <Evidence items={lookup?.evidence} />
