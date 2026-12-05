@@ -10,7 +10,8 @@ from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
 from fastapi import FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect
-from fastapi.responses import RedirectResponse
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -88,6 +89,14 @@ async def lifespan(app):
 
 
 app = FastAPI(lifespan=lifespan, docs_url=None if CLOUD else "/docs", redoc_url=None)
+
+
+@app.exception_handler(RequestValidationError)
+async def readable_validation_error(request, error):
+    """One plain sentence the screens can show, without echoing what was sent back."""
+    first = error.errors()[0] if error.errors() else {}
+    field = str(first.get("loc", ["", "request"])[-1]).replace("_", " ")
+    return JSONResponse(status_code=422, content={"detail": f"Check the {field}: {first.get('msg', 'it is not valid')}."})
 
 
 class CreateCall(BaseModel):

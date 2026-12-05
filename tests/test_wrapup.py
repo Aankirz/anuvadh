@@ -271,3 +271,13 @@ class UnknownOrder(WrapUpFlow):
         lookup = self.view(rep)["lookup"]
         self.assertIn("QB-4410 is not on this customer's account", lookup["suggestion"])
         self.assertNotIn("order", [item["kind"] for item in lookup["evidence"]])
+
+
+class ReadableValidationErrors(WrapUpFlow):
+    def test_a_too_long_turn_gets_one_sentence_without_the_input(self):
+        rep, customer = self.open_call("QB-C101")
+        response = self.client.post(f"/api/calls/{rep['code']}/turns", headers=self.auth(customer),
+                                    json={"id": str(uuid4()), "language": "en-IN", "text": "a" * 5000})
+        self.assertEqual(response.status_code, 422)
+        self.assertIsInstance(response.json()["detail"], str)
+        self.assertNotIn("aaaa", response.text)
