@@ -4,9 +4,16 @@ import { ThemeProvider } from 'next-themes';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import './globals.css';
 
+const description = 'Live voice support with an AI agent beside every call.';
+
+// Link previews (WhatsApp, Slack, X) need absolute image URLs, hence metadataBase.
+// The card images are app/opengraph-image.png and app/customer/opengraph-image.png.
 export const metadata = {
+  metadataBase: new URL('https://anuvadh.vercel.app'),
   title: 'Anuvadh',
-  description: 'Live voice support with an AI agent beside every call.',
+  description,
+  openGraph: { siteName: 'Anuvadh', title: 'Anuvadh', description, type: 'website' },
+  twitter: { card: 'summary_large_image' },
 };
 
 export default function RootLayout({ children }) {
