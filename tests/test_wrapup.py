@@ -223,3 +223,10 @@ class RetractionKeepsEarlierComplaint(WrapUpFlow):
         draft = self.wrapup(self.call()).json()
         self.assertEqual(draft["intent"], "CHECK_REFUND")
         self.assertNotEqual(draft["ticket"]["team"], "Food safety")
+
+
+class InsightLanguages(WrapUpFlow):
+    def test_languages_are_shown_by_name(self):
+        rep, _ = self.refund_call()
+        self.wrapup(rep, "refund_requested")
+        self.assertEqual(self.client.get("/api/insights").json()["languages"][0]["label"], "English")

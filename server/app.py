@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 from .evidence import GoogleEvidence, SampleEvidence
 from .guidance import advise, record_case_action
 from .insights import insights
+from .intents import LANGUAGES
 from .lookup import keyword_search, lookup
 from .sessions import (
     FirestoreSessions, MemorySessions, append_turn, authorize, complete_lookup, join_session, new_session, now,
@@ -27,7 +28,6 @@ from .wrapup import OUTCOMES, draft, finalize, live_checklist
 
 logger = logging.getLogger(__name__)
 CLOUD = os.getenv("ANUVADH_MODE", "local") == "cloud"
-LANGUAGES = {"kn-IN": "Kannada", "te-IN": "Telugu", "en-IN": "English", "hi-IN": "Hindi"}
 MAX_TYPED_TURN_CHARS = 1200
 MAX_SPEECH_TURN_CHARS = 4500
 MAX_SDP_CHARS = 20000

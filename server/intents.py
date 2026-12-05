@@ -15,6 +15,7 @@ class Intent:
     WITHDRAW_ESCALATION = "WITHDRAW_ESCALATION"
 
 
+LANGUAGES = {"kn-IN": "Kannada", "te-IN": "Telugu", "en-IN": "English", "hi-IN": "Hindi"}
 REFUND_INTENTS = {Intent.CHECK_REFUND, Intent.REFUND_STATUS}
 ORDER_ID = re.compile(r"\bQB[- ]?\d{4}\b", re.IGNORECASE)
 
