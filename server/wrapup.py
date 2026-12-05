@@ -57,9 +57,14 @@ def customer_asked_for_supervisor(session):
 
 
 def primary_intent(session):
-    """The most serious thing the customer raised. A supervisor review the customer did not ask for
+    """The most serious thing the customer raised and still stands by. A supervisor review the customer did not ask for
     (the rep said "supervisor", or the refund was over the limit) is filed as the refund it came from."""
     intents = set(session.get("intents", []))
+    latest = session.get("lookup", {}).get("intent")
+    escalated = any(action["kind"] == "escalate" for action in session.get("case_actions", []))
+    # A report the customer took back (and nobody escalated) is not what the call is filed under.
+    if latest in {Intent.FOOD_SAFETY_RETRACTED, Intent.WITHDRAW_ESCALATION} and not escalated:
+        intents -= {Intent.FOOD_SAFETY, Intent.REVIEW_ESCALATION}
     if Intent.REVIEW_ESCALATION in intents and not customer_asked_for_supervisor(session):
         intents = (intents - {Intent.REVIEW_ESCALATION}) | {Intent.CHECK_REFUND}
     ranked = [intent for intent in INTENT_PRIORITY if intent in intents]

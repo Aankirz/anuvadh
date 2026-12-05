@@ -166,3 +166,26 @@ class SlidingExpiryTest(unittest.TestCase):
         expired = {"expires_at": now() - timedelta(seconds=1)}
         touch(expired)
         self.assertLess(expired["expires_at"], now())
+
+
+class CodexReviewFixes(WrapUpFlow):
+    def test_a_retracted_food_safety_report_is_not_filed_as_an_escalation(self):
+        rep, customer = self.open_call("QB-C102")
+        self.say(rep, customer, "मेरे खाने में कॉकरोच मिले।", "hi-IN")
+        self.say(rep, customer, "मैं मजाक कर रहा था, खाना अच्छा था। एस्केलेट करना नहीं है।", "hi-IN")
+        draft = self.wrapup(rep).json()
+        self.assertEqual(draft["outcome"], "resolved")
+        self.assertIsNone(draft["ticket"])
+
+    def test_saving_waits_for_a_pending_lookup(self):
+        rep, customer = self.open_call("QB-C104")
+        self.say(rep, customer, "My order never arrived")
+        app.state.sessions.sessions[rep["code"]]["pending_lookup"] = {"turn_id": "x", "speaker": "customer"}
+        self.assertEqual(self.wrapup(rep, "follow_up").status_code, 409)
+
+    def test_a_saved_record_keeps_the_outcome_list(self):
+        rep, _ = self.refund_call()
+        self.assertEqual(self.wrapup(rep, "refund_requested").status_code, 200)
+        reopened = self.wrapup(rep).json()
+        self.assertTrue(reopened["saved"])
+        self.assertIn("resolved", reopened["outcomes"])

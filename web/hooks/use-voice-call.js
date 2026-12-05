@@ -39,8 +39,12 @@ function micProblem(problem) {
  * @param {'rep' | 'customer'} role
  * @param {{ state: string, attempt: number, offer?: string, answer?: string, ended_by?: string } | undefined} voice
  */
+class CancelledSetup extends Error {}
+
 export function useVoiceCall(call, role, voice) {
   const session = useRef(null);
+  // Bumped on every close, so a setup still waiting for the microphone knows it was cancelled.
+  const generation = useRef(0);
   const audio = useRef(null);
   const [stage, setStage] = useState('idle');
   const [stream, setStream] = useState(null);
@@ -51,6 +55,7 @@ export function useVoiceCall(call, role, voice) {
   const close = useCallback((nextStage = 'idle') => {
     const current = session.current;
     session.current = null;
+    generation.current += 1;
     current?.connection.close();
     current?.stream.getTracks().forEach(track => track.stop());
     setStream(null);
@@ -62,7 +67,12 @@ export function useVoiceCall(call, role, voice) {
   useEffect(() => () => close(), [call?.code, close]);
 
   const connect = useCallback(async attempt => {
+    const started = generation.current;
     const microphone = await openMicrophone();
+    if (generation.current !== started) {
+      microphone.getTracks().forEach(track => track.stop());
+      throw new CancelledSetup();
+    }
     const connection = new RTCPeerConnection({ iceServers: ICE_SERVERS });
     session.current = { connection, stream: microphone, attempt };
     microphone.getTracks().forEach(track => connection.addTrack(track, microphone));
@@ -90,9 +100,13 @@ export function useVoiceCall(call, role, voice) {
     try {
       const connection = await connect(null);
       await connection.setLocalDescription(await connection.createOffer());
-      const { attempt } = await signal({ kind: 'offer', sdp: await gatheredDescription(connection) });
+      const sdp = await gatheredDescription(connection);
+      // Hung up while the connection was being prepared: do not ring the customer.
+      if (session.current?.connection !== connection) return;
+      const { attempt } = await signal({ kind: 'offer', sdp });
       if (session.current?.connection === connection) session.current.attempt = attempt;
     } catch (problem) {
+      if (problem instanceof CancelledSetup) return;
       setError(micProblem(problem));
       close();
     }
@@ -107,6 +121,7 @@ export function useVoiceCall(call, role, voice) {
       await connection.setLocalDescription(await connection.createAnswer());
       await signal({ kind: 'answer', sdp: await gatheredDescription(connection) });
     } catch (problem) {
+      if (problem instanceof CancelledSetup) return;
       setError(micProblem(problem));
       close();
     }

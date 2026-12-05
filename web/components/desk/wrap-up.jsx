@@ -99,6 +99,8 @@ export function WrapUp({ call, onSaved, onBack, className }) {
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
   const { draft, error } = useDraft(call, outcome);
+  // The draft for a newly picked outcome is still loading: saving now would record the old one.
+  const stale = Boolean(outcome && draft && draft.outcome !== outcome);
 
   async function save(event) {
     event.preventDefault();
@@ -134,7 +136,7 @@ export function WrapUp({ call, onSaved, onBack, className }) {
       </section>
       <section className="flex flex-col gap-2">
         <h3 id="outcome-label" className="text-xs font-medium uppercase tracking-wider text-muted-foreground">Outcome</h3>
-        <OutcomePicker outcomes={draft.outcomes} value={draft.outcome} suggested={draft.suggested_outcome} onChange={setOutcome} />
+        <OutcomePicker outcomes={draft.outcomes} value={outcome ?? draft.outcome} suggested={draft.suggested_outcome} onChange={setOutcome} />
         {draft.reason && <p className="text-sm text-muted-foreground">Open because: {draft.reason.toLowerCase()}.</p>}
       </section>
       {draft.ticket && <section className="flex flex-col gap-2">
@@ -159,7 +161,7 @@ export function WrapUp({ call, onSaved, onBack, className }) {
     </div>
     <div className="flex items-center gap-3 border-t px-5 py-4">
       {saveError && <p className="text-sm text-destructive" role="alert">{saveError}</p>}
-      <Button className="ml-auto" disabled={saving}>{saving && <LoaderCircle className="animate-spin" />}
+      <Button className="ml-auto" disabled={saving || stale}>{saving && <LoaderCircle className="animate-spin" />}
         {draft.ticket ? 'Save and raise ticket' : 'Save call'}</Button>
     </div>
   </form>;

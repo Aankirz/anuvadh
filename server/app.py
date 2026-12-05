@@ -261,7 +261,7 @@ async def wrapup_draft(code: str, outcome: str | None = None, authorization: Tok
     session = await app.state.sessions.get(code)
     require_rep(session, bearer(authorization))
     if session.get("wrapup"):
-        return {**session["wrapup"], "saved": True}
+        return {**session["wrapup"], "saved": True, "outcomes": OUTCOMES}
     customer = await app.state.evidence.customer(session["customer_id"])
     return {**draft(session, code, customer, now().isoformat(), outcome), "saved": False, "outcomes": OUTCOMES}
 
@@ -277,11 +277,13 @@ async def save_wrapup(code: str, body: WrapUp, authorization: TokenHeader = None
 
     def apply(session):
         require_rep(session, token)
+        if session.get("pending_lookup") and not session.get("wrapup"):
+            raise HTTPException(409, "Agent assist is still checking the last turn. Save again in a moment.")
         return finalize(session, code, customer, ended_at, body.outcome, body.notes)
 
     record = await app.state.sessions.change(code, apply)
     await app.state.sessions.save_history(record)
-    return {**record, "saved": True}
+    return {**record, "saved": True, "outcomes": OUTCOMES}
 
 
 @app.get("/api/insights")
@@ -317,10 +319,10 @@ async def live_captions(socket, code):
     async def on_phrase(text):
         turn = SpeechTurn(id=uuid4(), language=language, text=text[:MAX_SPEECH_TURN_CHARS])
         turn_id, request = await save_turn(code, token, turn)
-        await socket.send_json({"type": "saved", "id": turn_id})
         task = asyncio.create_task(run_lookup(code, turn_id, request))
         lookups.add(task)
         task.add_done_callback(lookups.discard)
+        await socket.send_json({"type": "saved", "id": turn_id})
 
     await socket.send_json({"type": "ready", "stream_seconds": STREAM_SECONDS})
     try:
