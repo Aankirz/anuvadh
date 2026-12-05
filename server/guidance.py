@@ -67,6 +67,12 @@ def next_step(evidence, missing_order, selected):
         )
     if selected == Intent.FOOD_SAFETY:
         return (Intent.FOOD_SAFETY, *food_safety_step(evidence))
+    if selected == Intent.ORDER_IN_TRANSIT and (order := order_in(evidence)):
+        return (
+            Intent.ORDER_IN_TRANSIT,
+            f"Order {order['id']} is still out for delivery. Share the status; a missing-order refund does not apply yet.",
+            f"Your order {order['id']} is still on its way. It has not been marked delivered yet.",
+        )
     steps = available_steps(evidence, missing_order, selected)
     intent = Intent.CONFIRM_ORDER if missing_order else selected
     if intent not in steps:

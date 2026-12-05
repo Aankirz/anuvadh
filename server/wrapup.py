@@ -29,11 +29,12 @@ INTENT_LABELS = {
     Intent.CHECK_DELIVERY: "Missing delivery",
     Intent.CONFIRM_ORDER: "Order not identified",
     Intent.ORDER_NUMBER: "Order lookup",
+    Intent.ORDER_IN_TRANSIT: "Order on the way",
 }
 # Most serious first: the call is filed under the most serious thing the customer raised.
 INTENT_PRIORITY = [
     Intent.FOOD_SAFETY, Intent.REVIEW_ESCALATION, Intent.CHECK_REFUND, Intent.REFUND_STATUS,
-    Intent.CHECK_DELIVERY, Intent.CONFIRM_ORDER, Intent.ORDER_NUMBER, Intent.WITHDRAW_ESCALATION,
+    Intent.CHECK_DELIVERY, Intent.CONFIRM_ORDER, Intent.ORDER_IN_TRANSIT, Intent.ORDER_NUMBER, Intent.WITHDRAW_ESCALATION,
     Intent.FOOD_SAFETY_RETRACTED,
 ]
 TICKET_ROUTES = {
@@ -85,7 +86,9 @@ def suggested_outcome(session, intent):
         return "escalated"
     if "refund" in actions:
         return "refund_requested"
-    if intent in {Intent.WITHDRAW_ESCALATION, Intent.FOOD_SAFETY_RETRACTED, None}:
+    # Questions answered on the spot: a withdrawal, the order number, or an order that is still on its way.
+    if intent in {Intent.WITHDRAW_ESCALATION, Intent.FOOD_SAFETY_RETRACTED, Intent.ORDER_NUMBER,
+                  Intent.ORDER_IN_TRANSIT, None}:
         return "resolved"
     return "follow_up"
 
@@ -192,12 +195,12 @@ def order_ids(session):
 def summarize(customer, intent, outcome, session):
     orders = sorted(order_ids(session) | {a["order_id"] for a in session.get("case_actions", [])})
     order = f" about order {', '.join(orders)}" if orders else ""
-    raised = INTENT_LABELS.get(intent, "a general question").lower()
+    raised = INTENT_LABELS.get(intent, "General question")
     done = "; ".join(
         f"{'refund request' if a['kind'] == 'refund' else 'escalation'} {a['id']} recorded"
         for a in session.get("case_actions", [])
     )
-    sentences = [f"{customer['name']} ({customer['tier']}, {customer['city']}) called with a {raised}{order}."]
+    sentences = [f"{customer['name']} ({customer['tier']}, {customer['city']}) called. Reason: {raised}{order}."]
     if done:
         sentences.append(done[0].upper() + done[1:] + ".")
     sentences.append(f"Outcome: {OUTCOMES[outcome].lower()}.")

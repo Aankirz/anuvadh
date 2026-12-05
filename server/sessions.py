@@ -66,6 +66,8 @@ def holds_card(lookup):
 def append_turn(session, token, turn):
     """Add the turn as said by the token's role. Returns what the lookup needs, or None for a repeated turn."""
     turn = {**turn, "speaker": authorize(session, token)}
+    if session.get("wrapup"):
+        raise HTTPException(409, "This call has ended.")
     if any(previous["id"] == turn["id"] for previous in session["turns"]):
         return None
     if len(session["turns"]) >= MAX_TURNS:

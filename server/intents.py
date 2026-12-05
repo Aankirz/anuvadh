@@ -9,6 +9,7 @@ class Intent:
     FOOD_SAFETY_RETRACTED = "FOOD_SAFETY_RETRACTED"
     NO_LOOKUP = "NO_LOOKUP"
     NONE = "NONE"
+    ORDER_IN_TRANSIT = "ORDER_IN_TRANSIT"
     ORDER_NUMBER = "ORDER_NUMBER"
     REFUND_STATUS = "REFUND_STATUS"
     REVIEW_ESCALATION = "REVIEW_ESCALATION"
@@ -41,6 +42,18 @@ ORDER_NUMBER_QUESTION = re.compile(
     r"|\b(?:mera|mere) order (?:number|id) (?:kya|bata)\b"
 )
 HINDI_ORDER_NUMBER_ASKS = ("क्या", "बताओ", "बताएं", "बताइए", "बता सकते")
+# "Where is my order" and "it never came" are asked often enough to skip the slower Gemini fallback.
+DELIVERY_QUESTION = re.compile(
+    r"\bwhere(?:'s)?\b.*\b(?:order|food|qb)|\bnever (?:arrived|came|got|received|delivered)\b"
+    r"|\b(?:not|n't|hasn't|has not|didn't|did not) (?:been )?(?:arrived?|come|came|got|get|received?|delivered)\b"
+)
+DELIVERY_WORDS = ("नहीं आया", "नहीं मिला", "ಬಂದಿಲ್ಲ", "రాలేదు")
+# A greeting or a closing word has nothing to look up.
+PLEASANTRY_WORDS = {
+    "ok", "okay", "thanks", "thank", "you", "hello", "hi", "hey", "namaste", "namaskara", "yes", "no", "sure",
+    "fine", "alright", "bye", "good", "great", "cool", "hmm", "haan", "ji", "dhanyavad", "shukriya", "so", "much",
+    "धन्यवाद", "शुक्रिया", "ठीक", "है", "नमस्ते", "ಧನ್ಯವಾದ", "ಸರಿ", "ధన్యవాదాలు", "సరే",
+}
 DELIVERY_FOLLOWUP = re.compile(
     r"\b(?:when (?:will i (?:get|receive) it|will it (?:arrive|come|be credited))|kab (?:tak )?mile(?:ga|gi))\b"
 )
@@ -65,14 +78,22 @@ def keyword_intent(text):
         "ऑर्डर नंबर" in normalized and any(word in normalized for word in HINDI_ORDER_NUMBER_ASKS)
     ):
         return Intent.ORDER_NUMBER
+    delivery = DELIVERY_QUESTION.search(normalized) or any(word in normalized for word in DELIVERY_WORDS)
     if any(phrase in normalized for phrase in DECLINED_REFUND):
-        return None
+        return Intent.CHECK_DELIVERY if delivery else None
     if any(word in normalized for word in ESCALATION_WORDS):
         return Intent.REVIEW_ESCALATION
     if any(word in normalized for word in REFUND_WORDS):
         timing = any(word in normalized for word in TIMING_WORDS)
         return Intent.REFUND_STATUS if timing else Intent.CHECK_REFUND
-    return None
+    return Intent.CHECK_DELIVERY if delivery else None
+
+
+def is_pleasantry(text):
+    # Split on spaces, not \w: Indic vowel signs are not word characters.
+    words = [word.strip(".,!?;:'\"।") for word in text.casefold().split()]
+    words = [word for word in words if word]
+    return bool(words) and all(word in PLEASANTRY_WORDS for word in words)
 
 
 def current_intent(turns):

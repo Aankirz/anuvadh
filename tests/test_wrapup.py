@@ -300,3 +300,42 @@ class ClosingThanksKeepsTheCase(WrapUpFlow):
     def test_skipping_the_action_still_costs_score(self):
         failed = [item["key"] for item in self.call()["qa"]["checks"] if not item["passed"]]
         self.assertIn("action", failed)
+
+
+class ProductionMatrixFindings(WrapUpFlow):
+    """Cases found by running fresh calls on production for every customer and request type."""
+
+    def test_an_order_still_out_for_delivery_is_not_a_refund_case(self):
+        rep, customer = self.open_call("QB-C105")
+        self.say(rep, customer, "Order QB-5021 has not come. Refund please.")
+        lookup = self.view(rep)["lookup"]
+        self.assertIn("still out for delivery", lookup["suggestion"])
+        self.assertEqual(lookup["available_actions"], [])
+        self.assertEqual(self.wrapup(rep).json()["suggested_outcome"], "resolved")
+
+    def test_summary_reads_as_a_sentence(self):
+        rep, customer = self.open_call("QB-C105")
+        self.say(rep, customer, "What is the weather today?")
+        self.assertIn("called. Reason: General question.", self.wrapup(rep).json()["summary"])
+
+    def test_no_turns_after_the_call_is_saved(self):
+        rep, customer = self.open_call("QB-C101")
+        self.say(rep, customer, "Where is QB-1042?")
+        self.assertEqual(self.wrapup(rep, "follow_up").status_code, 200)
+        response = self.client.post(f"/api/calls/{rep['code']}/turns", headers=self.auth(customer),
+                                    json={"id": str(uuid4()), "language": "en-IN", "text": "Refund it now"})
+        self.assertEqual(response.status_code, 409)
+
+    def test_an_answered_order_number_question_is_resolved(self):
+        rep, customer = self.open_call("QB-C103")
+        self.say(rep, customer, "What is my order number?")
+        self.assertEqual(self.wrapup(rep).json()["suggested_outcome"], "resolved")
+
+    def test_delivery_questions_and_pleasantries_skip_the_model(self):
+        from server.intents import is_pleasantry, keyword_intent
+        for text in ("Where is my order QB-5021?", "The app says delivered but I never got it",
+                     "I don't want a refund, just tell me where QB-4410 is"):
+            self.assertEqual(keyword_intent(text), "CHECK_DELIVERY", text)
+        self.assertEqual(keyword_intent("QB-4410 never came, refund"), "CHECK_REFUND")
+        self.assertTrue(all(is_pleasantry(text) for text in ("Hello", "Okay thanks.", "धन्यवाद")))
+        self.assertFalse(is_pleasantry("Okay, where is my order?"))
