@@ -4,8 +4,8 @@ What the rep is told about those facts lives in guidance.py.
 """
 import asyncio
 
-from .food_safety import food_safety_context
-from .intents import ORDER_ID, REFUND_INTENTS, Intent, current_intent, last_order_id
+from .food_safety import food_safety_context, food_safety_signal
+from .intents import ORDER_ID, REFUND_INTENTS, Intent, current_intent, keyword_intent, last_order_id
 
 FOOD_SAFETY_QUERY = "food safety contamination cockroach foreign object supervisor"
 DIRECT_POLICY = {
@@ -29,6 +29,19 @@ def withdrawn(intent=Intent.WITHDRAW_ESCALATION):
     return {"status": "ready", "evidence": [], "intent": intent, "missing_order": False}
 
 
+def earlier_case_intent(turns):
+    """A refund or escalation the customer raised before their first food-safety report."""
+    earlier = None
+    for turn in turns:
+        if turn["speaker"] != "customer":
+            continue
+        if food_safety_signal(turn["text"])[0] or turn.get("food_report"):
+            return earlier
+        if (intent := keyword_intent(turn["text"])) in DIRECT_POLICY:
+            earlier = intent
+    return None
+
+
 def mentioned_order(turns):
     return last_order_id(turns[-1]["text"]) or last_order_id(" ".join(turn["text"] for turn in turns[:-1]))
 
@@ -38,6 +51,9 @@ async def lookup(store, fallback, customer_id, turns):
     if report_index is not None:
         return await food_safety_lookup(store, customer_id, turns, report_index)
     if signal == "retracted":
+        # Taking back a food-safety report does not drop an earlier refund or delivery complaint.
+        if earlier := earlier_case_intent(turns):
+            return await direct_lookup(store, customer_id, turns, earlier)
         return withdrawn(Intent.FOOD_SAFETY_RETRACTED)
     intent = current_intent(turns)
     if intent == Intent.WITHDRAW_ESCALATION:
