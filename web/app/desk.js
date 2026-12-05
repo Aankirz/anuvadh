@@ -3,12 +3,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import AgentAssist from './assist';
 import { request } from './api';
-import { useMicrophone } from './microphone';
+import { useLiveCaptions } from './captions';
+import { useVoiceCall } from './voice';
 
-const DEMO_TURNS = {
-  'kn-IN': ['ನನ್ನ ಆರ್ಡರ್ ಬಂದಿಲ್ಲ.', 'ನನಗೆ ಹಣ ಮರುಪಾವತಿ ಸಿಗುತ್ತದೆಯೇ?'],
-  'te-IN': ['నా ఆర్డర్ ఇంకా రాలేదు.', 'నా డబ్బు తిరిగి వస్తుందా?'],
-};
+const POLL_MS = 800;
+const ENDED_STATUSES = new Set([401, 403, 404]);
 
 function Brand({ role }) {
   return <header className="masthead"><div className="masthead-inner">
@@ -17,49 +16,41 @@ function Brand({ role }) {
   </div></header>;
 }
 
-
-export default function CallDesk({ role }) {
-  const rep = role === 'rep';
+function useCallState(role) {
   const storageKey = 'anuvadh-call-' + role;
-  const [config, setConfig] = useState(null);
-  const [configError, setConfigError] = useState('');
-  const [selected, setSelected] = useState('');
-  const [supportKey, setSupportKey] = useState('');
-  const [joinCode, setJoinCode] = useState('');
   const [call, setCall] = useState(null);
   const [state, setState] = useState(null);
-  const activeCode = useRef(null);
-  const transcript = useRef(null);
-  const messageInput = useRef(null);
-  const [language, setLanguage] = useState(rep ? 'en-IN' : 'kn-IN');
-  const [draft, setDraft] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState('');
   const [connection, setConnection] = useState('');
-  const [copyStatus, setCopyStatus] = useState('');
-
-  function loadConfig() {
-    setConfigError('');
-    request('/config').then(data => {
-      setConfig(data);
-      setSelected(data.customers[0]?.id ?? '');
-    }).catch(() => setConfigError('The demo server could not be reached.'));
-  }
+  const [ended, setEnded] = useState('');
+  const activeCode = useRef(null);
 
   useEffect(() => {
-    loadConfig();
-    setJoinCode(new URLSearchParams(location.search).get('code') ?? '');
     try {
       const previous = JSON.parse(sessionStorage.getItem(storageKey));
       if (previous) {
         activeCode.current = previous.code;
         setCall(previous);
-        setLanguage(previous.language);
       }
     } catch {
       sessionStorage.removeItem(storageKey);
     }
+  }, [storageKey]);
+
+  const enter = useCallback(data => {
+    sessionStorage.setItem(storageKey, JSON.stringify(data));
+    activeCode.current = data.code;
+    setState(null);
+    setEnded('');
+    setCall(data);
+  }, [storageKey]);
+
+  const leave = useCallback((message = '') => {
+    sessionStorage.removeItem(storageKey);
+    activeCode.current = null;
+    setCall(null);
+    setState(null);
+    setConnection('');
+    setEnded(message);
   }, [storageKey]);
 
   const refresh = useCallback(async () => {
@@ -72,50 +63,43 @@ export default function CallDesk({ role }) {
 
   useEffect(() => {
     if (!call) return;
-    let ended = false;
+    let stopped = false;
     let timer;
     async function poll() {
       try {
         await refresh();
       } catch (problem) {
-        if (ended) return;
-        if (problem.status === 404 || problem.status === 403) {
-          sessionStorage.removeItem(storageKey);
-          activeCode.current = null;
-          setCall(null);
-          setState(null);
-          setError(problem.message);
-          return;
-        }
+        if (stopped) return;
+        if (ENDED_STATUSES.has(problem.status)) return leave(problem.message);
         setConnection('Connection interrupted. Reconnecting…');
       }
-      if (!ended) timer = setTimeout(poll, 800);
+      if (!stopped) timer = setTimeout(poll, POLL_MS);
     }
     void poll();
-    return () => { ended = true; clearTimeout(timer); };
-  }, [call, refresh, storageKey]);
+    return () => { stopped = true; clearTimeout(timer); };
+  }, [call, refresh, leave]);
 
-  const mic = useMicrophone(call, language, () => { void refresh().catch(() => {}); });
-  const turnCount = state?.turns.length;
-  useEffect(() => {
-    if (transcript.current) transcript.current.scrollTop = transcript.current.scrollHeight;
-  }, [turnCount, mic.preview]);
+  return { call, state, connection, ended, enter, leave, refresh };
+}
 
-  async function connect(event) {
+function SetupForm({ rep, config, onEnter, ended }) {
+  const [selected, setSelected] = useState('');
+  const [supportKey, setSupportKey] = useState('');
+  const [joinCode, setJoinCode] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(ended);
+  const customer = selected || config.customers[0]?.id || '';
+
+  useEffect(() => setJoinCode(new URLSearchParams(location.search).get('code') ?? ''), []);
+
+  async function submit(event) {
     event.preventDefault();
     setBusy(true);
     setError('');
     try {
-      const data = await request(rep ? '/calls' : '/join', {
-        body: rep ? { customer_id: selected, support_key: supportKey } : { code: joinCode },
-      });
-      sessionStorage.setItem(storageKey, JSON.stringify(data));
-      setLanguage(data.language);
-      setState(null);
-      activeCode.current = data.code;
-      setCall(data);
-      setSupportKey('');
-      setCopyStatus('');
+      onEnter(await request(rep ? '/calls' : '/join', {
+        body: rep ? { customer_id: customer, support_key: supportKey } : { code: joinCode },
+      }));
     } catch (problem) {
       setError(problem.message);
     } finally {
@@ -123,27 +107,122 @@ export default function CallDesk({ role }) {
     }
   }
 
-  async function send(text, speaker = role, turnLanguage = language) {
-    if (!text.trim() || submitting) return;
-    setSubmitting(true);
+  return <form className="panel setup" onSubmit={submit}>
+    <h2>{rep ? 'Start a support call' : 'Enter your call code'}</h2>
+    {rep ? <>
+      <label>Customer<select value={customer} onChange={e => setSelected(e.target.value)} required>
+        {config.customers.map(row => <option key={row.id} value={row.id}>
+          {row.name} · {row.city} · {config.languages[row.language] ?? row.language}
+        </option>)}
+      </select></label>
+      {config.mode === 'cloud' && <label>Support access key<input type="password" autoComplete="off"
+        value={supportKey} onChange={e => setSupportKey(e.target.value)} required /></label>}
+    </> : <label>Call code<input className="code-input" placeholder="ABCDEFG2" maxLength={config.code_length}
+      autoComplete="off" autoCapitalize="characters" value={joinCode}
+      onChange={e => setJoinCode(e.target.value.toUpperCase())} required /></label>}
+    <button className="primary" disabled={busy || (rep ? !customer : joinCode.length !== config.code_length)}>
+      {busy ? 'Connecting…' : rep ? 'Open call' : 'Join call'}</button>
+    {error && <p className="error" role="alert">{error}</p>}
+  </form>;
+}
+
+function LanguagePicker({ label, value, onChange, languages, disabled }) {
+  return <label>{label}<select value={value} disabled={disabled} onChange={e => onChange(e.target.value)}>
+    {Object.entries(languages).map(([tag, name]) => <option key={tag} value={tag}>{name}</option>)}
+  </select></label>;
+}
+
+function Turns({ turns, role, languages, preview, previewLanguage }) {
+  const box = useRef(null);
+  useEffect(() => {
+    if (box.current) box.current.scrollTop = box.current.scrollHeight;
+  }, [turns?.length, preview]);
+  return <div className="turns" ref={box} role="log" aria-label="Conversation" aria-live="polite">
+    {!turns?.length && !preview && <p className="empty">The conversation will appear here as you talk.</p>}
+    {turns?.map(turn => <article className={'turn ' + turn.speaker} key={turn.id}>
+      <div><strong>{turn.speaker === role ? 'You' : turn.speaker === 'rep' ? 'QuickBite Support' : 'Customer'}</strong>
+        <small>{languages[turn.language]}</small></div><p lang={turn.language}>{turn.text}</p>
+    </article>)}
+    {preview && <p className="interim" lang={previewLanguage}>{preview}</p>}
+  </div>;
+}
+
+function Composer({ call, language, maxChars, label, onSent }) {
+  const [draft, setDraft] = useState('');
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState('');
+  const turnId = useRef(null);
+  const input = useRef(null);
+
+  useEffect(() => {
+    function fill(event) {
+      setDraft(event.detail);
+      input.current?.focus();
+    }
+    window.addEventListener('anuvadh:use-reply', fill);
+    return () => window.removeEventListener('anuvadh:use-reply', fill);
+  }, []);
+
+  async function send(event) {
+    event.preventDefault();
+    const text = draft.trim();
+    if (!text || sending) return;
+    turnId.current ??= crypto.randomUUID();
+    setSending(true);
     setError('');
     try {
       await request('/calls/' + call.code + '/turns', {
-        token: call.token, body: { id: crypto.randomUUID(), text, speaker, language: turnLanguage },
+        token: call.token, body: { id: turnId.current, text, language },
       });
-      setDraft(current => current === text ? '' : current);
-      await refresh();
+      turnId.current = null;
+      setDraft('');
+      await onSent();
     } catch (problem) {
       setError(problem.message);
     } finally {
-      setSubmitting(false);
+      setSending(false);
     }
   }
 
-  async function submitCaseAction(body) {
-    await request('/calls/' + call.code + '/actions', { token: call.token, body });
-    await refresh();
-  }
+  return <form className="turn-form" onSubmit={send}>
+    <label className="sr-only" htmlFor="turn">{label}</label>
+    <input ref={input} id="turn" placeholder={label + '…'} value={draft} maxLength={maxChars}
+      onChange={e => { setDraft(e.target.value); turnId.current = null; }} />
+    <button type="submit" className="primary" disabled={!draft.trim() || sending}>{sending ? 'Sending…' : 'Send'}</button>
+    {error && <p className="error" role="alert">{error}</p>}
+  </form>;
+}
+
+function VoiceButtons({ voice, rep, canCall }) {
+  const onCall = ['calling', 'connecting', 'active'].includes(voice.stage);
+  return <div className="voice-buttons">
+    {voice.incoming && <>
+      <button type="button" className="primary" onClick={voice.answer}>Answer</button>
+      <button type="button" className="hangup" onClick={voice.hangUp}>Decline</button>
+    </>}
+    {rep && !onCall && <button type="button" className="primary" disabled={!canCall} onClick={voice.start}>
+      {voice.stage === 'ended' ? 'Call again' : 'Call customer'}</button>}
+    {onCall && <>
+      <button type="button" aria-pressed={voice.muted} onClick={voice.toggleMute}>{voice.muted ? 'Unmute' : 'Mute'}</button>
+      <button type="button" className="hangup" onClick={voice.hangUp}>Hang up</button>
+    </>}
+  </div>;
+}
+
+function callStatus(voice, rep, customerJoined) {
+  if (voice.incoming) return 'QuickBite Support is calling you';
+  if (voice.stage === 'calling') return rep ? 'Ringing the customer…' : 'Calling…';
+  if (voice.stage === 'connecting') return 'Connecting…';
+  if (voice.stage === 'active') return 'On call';
+  if (voice.stage === 'ended') return 'Call ended';
+  if (rep) return customerJoined ? 'Customer is ready for your call' : 'Waiting for the customer to join';
+  return 'Waiting for QuickBite Support to call you';
+}
+
+function RepDesk({ config, desk, voice, captions, language, setLanguage }) {
+  const { call, state } = desk;
+  const customerTurn = state?.turns.findLast(turn => turn.speaker === 'customer');
+  const [copyStatus, setCopyStatus] = useState('');
 
   async function copyLink() {
     const url = new URL('/customer/', location.href);
@@ -156,117 +235,96 @@ export default function CallDesk({ role }) {
     }
   }
 
-  function leave() {
-    sessionStorage.removeItem(storageKey);
-    activeCode.current = null;
-    setCall(null);
-    setState(null);
-    setDraft('');
-    setError('');
-    setConnection('');
-  }
+  return <>
+    <section className="panel call-bar" aria-label="Call details">
+      <div><strong>{call.customer.name}</strong>
+        <p role="status">{callStatus(voice, true, state?.customer_joined)}</p></div>
+      <div className="call-actions">
+        <div className="join-code"><span>Call code</span><strong>{call.code}</strong></div>
+        <button type="button" onClick={copyLink}>Copy join link</button>
+        <LanguagePicker label="You speak" value={language} onChange={setLanguage} languages={config.languages} />
+        <VoiceButtons voice={voice} rep canCall={state?.customer_joined} />
+        <button type="button" onClick={() => { void voice.hangUp(); desk.leave(); }}>Leave</button>
+      </div>
+    </section>
+    {copyStatus && <p className="notice" role="status">{copyStatus}</p>}
+    {(voice.error || captions.error) && <p className="notice" role="alert">{voice.error || captions.error}</p>}
+    <div className="desk-grid">
+      <section className="panel transcript">
+        <div className="panel-title"><h2>Conversation</h2></div>
+        <Turns turns={state?.turns} role="rep" languages={config.languages} preview={captions.preview} previewLanguage={language} />
+        <div className="compose">
+          <Composer call={call} language={language} maxChars={config.max_turn_chars} label="Type a reply to the customer"
+            onSent={desk.refresh} />
+        </div>
+      </section>
+      <AgentAssist lookup={state?.lookup} mode={config.mode} customerTurn={customerTurn}
+        pending={state?.assist_pending} records={state?.case_actions}
+        onUseReply={text => window.dispatchEvent(new CustomEvent('anuvadh:use-reply', { detail: text }))}
+        onAction={async body => {
+          await request('/calls/' + call.code + '/actions', { token: call.token, body });
+          await desk.refresh();
+        }} />
+    </div>
+  </>;
+}
 
-  const mode = config?.mode;
-  const languages = config?.languages ?? {};
-  const demoLanguage = state?.customer_language ?? call?.customer?.language;
-  const demoTurns = DEMO_TURNS[demoLanguage] ?? DEMO_TURNS['kn-IN'];
-  const micBusy = mic.stage !== 'idle';
-  const recording = mic.stage === 'recording';
-  const customerTurn = state?.turns.findLast(turn => turn.speaker === 'customer');
+function CustomerCall({ config, desk, voice, captions, language, setLanguage }) {
+  const { call, state } = desk;
+  const recent = state?.turns.slice(-4);
+  return <section className="panel call-card" aria-label="Call with QuickBite Support">
+    <div className={'call-avatar ' + voice.stage} aria-hidden="true"><span className="mark"><i /><i /><i /><i /></span></div>
+    <h2>QuickBite Support</h2>
+    <p role="status">{callStatus(voice, false)}</p>
+    <VoiceButtons voice={voice} rep={false} />
+    <LanguagePicker label="I speak" value={language} onChange={setLanguage} languages={config.languages}
+      disabled={voice.stage === 'active'} />
+    {(voice.error || captions.error) && <p className="error" role="alert">{voice.error || captions.error}</p>}
+    <div className="captions">
+      <h3>Live captions</h3>
+      <Turns turns={recent} role="customer" languages={config.languages} preview={captions.preview} previewLanguage={language} />
+    </div>
+    {config.mode === 'local' && <div className="compose">
+      <p className="muted compose-help">Live captions need Google Cloud mode. Type what you would say instead.</p>
+      <Composer call={call} language={language} maxChars={config.max_turn_chars} label="Type what you would say"
+        onSent={desk.refresh} />
+    </div>}
+    <button type="button" className="link-button" onClick={() => { void voice.hangUp(); desk.leave(); }}>Leave call</button>
+  </section>;
+}
 
-  function useReply(text) {
-    setDraft(text);
-    messageInput.current?.focus();
-  }
+export default function CallDesk({ role }) {
+  const rep = role === 'rep';
+  const [config, setConfig] = useState(null);
+  const [configError, setConfigError] = useState('');
+  const desk = useCallState(role);
+  const [language, setLanguage] = useState(null);
+  const voice = useVoiceCall(desk.call, role, desk.state?.voice);
+  const spokenLanguage = language ?? desk.call?.language ?? 'en-IN';
+  const onSaved = useCallback(() => { void desk.refresh().catch(() => {}); }, [desk.refresh]);
+  const captions = useLiveCaptions(desk.call, voice.stream, spokenLanguage, config?.mode === 'cloud', onSaved);
 
+  const loadConfig = useCallback(() => {
+    setConfigError('');
+    request('/config').then(setConfig).catch(() => setConfigError('The server could not be reached.'));
+  }, []);
+  useEffect(loadConfig, [loadConfig]);
+  useEffect(() => setLanguage(null), [desk.call?.code]);
+
+  const view = { config, desk, voice, captions, language: spokenLanguage, setLanguage };
   return <>
     <Brand role={role} />
+    <audio ref={voice.audio} autoPlay />
     <main className={rep ? 'main' : 'main customer-main'}>
-      <div className="page-heading"><div><h1>{rep ? 'Support desk' : 'Customer call'}</h1>
-        <p>{rep ? 'Read the conversation, check Agent assist, then reply to the customer.' : 'Join your QuickBite support representative.'}</p></div>
-        {mode && <span className="mode"><span className="dot" />{mode === 'cloud' ? 'Google Cloud' : 'Local demo'}</span>}
+      <div className="page-heading"><div><h1>{rep ? 'Support desk' : 'Call support'}</h1>
+        <p>{rep ? 'Talk to the customer, follow Agent assist, and record what you did.' : 'Talk to QuickBite Support from this page.'}</p></div>
+        {config && <span className="mode"><span className="dot" />{config.mode === 'cloud' ? 'Google Cloud' : 'Local'}</span>}
       </div>
       {configError && <div className="notice" role="alert">{configError} <button onClick={loadConfig}>Retry</button></div>}
-      {!call ? <form className="panel setup" onSubmit={connect}>
-        <h2>{rep ? 'Start a demo call' : 'Enter your call code'}</h2>
-        {rep ? <>
-          <label>Demo customer<select value={selected} onChange={e => setSelected(e.target.value)} required>
-            {!config && <option value="">Loading customers…</option>}
-            {config?.customers.map(customer => <option key={customer.id} value={customer.id}>
-              {customer.name} · {customer.city} · {languages[customer.language]}
-            </option>)}
-          </select></label>
-          {mode === 'cloud' && <label>Support access key<input type="password" autoComplete="off" value={supportKey}
-            onChange={e => setSupportKey(e.target.value)} required /></label>}
-        </> : <label>Call code<input className="code-input" placeholder="ABCDEFG2" maxLength={8} autoComplete="off"
-          autoCapitalize="characters" value={joinCode} onChange={e => setJoinCode(e.target.value.toUpperCase())} required /></label>}
-        <button className="primary" disabled={busy || !config || (rep ? !selected : joinCode.length !== 8)}>
-          {busy ? 'Connecting…' : rep ? 'Start call' : 'Join call'}</button>
-        {error && <p className="error" role="alert">{error}</p>}
-      </form> : <>
-        <section className="panel call-bar" aria-label="Call details">
-          <div><strong>{rep ? call.customer.name : 'Connected to QuickBite'}</strong>
-            <p>{rep ? (state?.customer_joined ? 'Customer connected' : 'Waiting for customer to join') : mode === 'cloud' ? 'Your microphone is off until you start speaking.' : 'Type a turn to add it to the call.'}</p></div>
-          <div className="call-actions">
-            {rep && <><div className="join-code"><span>Call code</span><strong>{call.code}</strong></div>
-              <button type="button" onClick={copyLink}>Copy join link</button></>}
-            <button type="button" onClick={leave} disabled={micBusy || submitting}>Leave call</button>
-          </div>
-        </section>
-        {copyStatus && <p className="notice" role="status">{copyStatus}</p>}
-        {connection && <p className="notice" role="status">{connection}</p>}
-        <div className={rep ? 'desk-grid' : ''}>
-          <section className="panel transcript">
-            <div className="panel-title"><h2>Conversation</h2></div>
-            <div className="turns" ref={transcript} role="log" aria-label="Transcript turns" aria-live="polite">
-              {!state?.turns.length && !mic.preview && <p className="empty">Conversation turns will appear here.</p>}
-              {state?.turns.map(turn => <article className={'turn ' + turn.speaker} key={turn.id}>
-                <div><strong>{turn.speaker === role ? 'You' : turn.speaker === 'rep' ? 'QuickBite Support' : 'Customer'}</strong>
-                  <small>{languages[turn.language]}</small></div><p lang={turn.language}>{turn.text}</p>
-              </article>)}
-              {mic.preview && <p className="interim" lang={language}>{mic.preview}</p>}
-            </div>
-            <div className="compose">
-              <div><h3>{rep ? 'Reply to the customer' : 'Message support'}</h3>
-                {rep && <p className="muted compose-help">Your replies appear in the conversation on the customer’s phone.</p>}</div>
-              <div className="voice-row">
-                <label>{mode === 'cloud' ? 'Speaking language' : 'Turn language'}<select value={language} disabled={micBusy} onChange={e => setLanguage(e.target.value)}>
-                  {Object.entries(languages).map(([tag, name]) => <option key={tag} value={tag}>{name}</option>)}
-                </select></label>
-                {mode === 'cloud' && <button type="button" className={recording ? 'recording' : 'primary'}
-                  disabled={micBusy && !recording} onClick={recording ? () => mic.stop() : mic.start}>
-                  {recording ? 'Finish speaking' : mic.stage === 'connecting' ? 'Connecting mic…'
-                    : mic.stage === 'finishing' ? 'Saving turn…' : 'Start speaking'}
-                </button>}
-              </div>
-              <form className="turn-form" onSubmit={e => { e.preventDefault(); void send(draft); }}>
-                <label className="sr-only" htmlFor="turn">{rep ? 'Type your reply' : 'Type your message'}</label>
-                <input ref={messageInput} id="turn" placeholder={rep ? 'Type your reply…' : 'Type your message…'}
-                  value={draft} onChange={e => setDraft(e.target.value)} maxLength={config?.max_turn_chars} />
-                <button type="submit" className="primary" disabled={!draft.trim() || submitting || micBusy}>
-                  {submitting ? 'Sending…' : rep ? 'Send reply' : 'Send message'}</button>
-              </form>
-              {mode === 'local' && rep && <div className="demo-actions">
-                <button disabled={submitting} onClick={() => send(demoTurns[0], 'customer', demoLanguage)}>Play missing-order turn</button>
-                <button disabled={submitting} onClick={() => send(demoTurns[1], 'customer', demoLanguage)}>Play refund follow-up</button>
-              </div>}
-              {recording && <p className="muted compose-help" role="status">Listening through pauses. Tap Finish speaking when done.</p>}
-              {mic.notice && <p className="muted compose-help" role="status">{mic.notice}</p>}
-              {(error || mic.error) && <p className="error" role="alert">{error || mic.error}</p>}
-              {mic.recovered && <section className="reply-draft">
-                <h3>Captured before the interruption</h3><p>{mic.recovered}</p>
-                <button type="button" disabled={!!draft.trim()} onClick={() => {
-                  useReply(mic.recovered);
-                  mic.dismissRecovery();
-                }}>Use captured text</button>
-              </section>}
-            </div>
-          </section>
-          {rep && <AgentAssist lookup={state?.lookup} mode={mode} customerTurn={customerTurn}
-            onUseReply={useReply} canUseReply={!draft.trim() && !submitting && !micBusy && !state?.assist_pending}
-            pending={submitting || state?.assist_pending} records={state?.case_actions} onAction={submitCaseAction} />}
-        </div>
-      </>}
+      {desk.connection && <p className="notice" role="status">{desk.connection}</p>}
+      {!config ? !configError && <p className="muted">Loading…</p>
+        : !desk.call ? <SetupForm rep={rep} config={config} onEnter={desk.enter} ended={desk.ended} />
+          : rep ? <RepDesk {...view} /> : <CustomerCall {...view} />}
     </main>
   </>;
 }

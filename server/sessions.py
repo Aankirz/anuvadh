@@ -56,14 +56,9 @@ def holds_card(lookup):
     return lookup.get("intent") == Intent.FOOD_SAFETY
 
 
-def append_turn(session, token, turn, allow_simulated_customer=False):
-    """Add a turn and return what the lookup needs, or None for a repeated turn.
-
-    The speaker is the token's role. In local mode the rep may play a customer turn for the demo.
-    """
-    role = authorize(session, token)
-    simulated = role == "rep" and allow_simulated_customer and turn.get("speaker") == "customer"
-    turn = {**turn, "speaker": "customer" if simulated else role}
+def append_turn(session, token, turn):
+    """Add the turn as said by the token's role. Returns what the lookup needs, or None for a repeated turn."""
+    turn = {**turn, "speaker": authorize(session, token)}
     if any(previous["id"] == turn["id"] for previous in session["turns"]):
         return None
     if len(session["turns"]) >= MAX_TURNS:
@@ -93,6 +88,29 @@ def complete_lookup(session, turn_id, result):
     if holds_card(session["lookup"]) and result["status"] == "error":
         return
     session["lookup"] = {"turn_id": turn_id, **result}
+
+
+def signal_voice(session, token, kind, sdp=None):
+    """Relay the browser-to-browser call setup: the rep offers, the customer answers, either side hangs up."""
+    role = authorize(session, token)
+    voice = session.get("voice") or {"state": "idle", "attempt": 0}
+    if kind == "offer":
+        if role != "rep":
+            raise HTTPException(403, "Only support can start the voice call.")
+        session["voice"] = {"state": "ringing", "attempt": voice["attempt"] + 1, "offer": sdp}
+    elif kind == "answer":
+        if role != "customer" or voice["state"] != "ringing":
+            raise HTTPException(409, "There is no incoming call to answer.")
+        session["voice"] = {**voice, "state": "active", "answer": sdp, "started_at": now()}
+    elif voice["state"] in {"ringing", "active"}:
+        session["voice"] = {**voice, "state": "ended", "ended_at": now(), "ended_by": role}
+    return {"attempt": session.get("voice", voice)["attempt"]}
+
+
+def voice_view(session, role):
+    voice = session.get("voice") or {"state": "idle", "attempt": 0}
+    visible = {"state", "attempt", "ended_by", "offer" if role == "customer" else "answer"}
+    return {key: value for key, value in voice.items() if key in visible}
 
 
 class MemorySessions:

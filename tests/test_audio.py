@@ -5,88 +5,100 @@ from uuid import uuid4
 from fastapi.testclient import TestClient
 
 from server.app import app
-from server.speech import MAX_AUDIO_SECONDS
 
 
-class AudioTransport(unittest.TestCase):
+class Call(unittest.TestCase):
     def setUp(self):
         self.client = self.enterContext(TestClient(app))
         self.rep = self.client.post("/api/calls", json={"customer_id": "QB-C101"}).json()
         self.customer = self.client.post("/api/join", json={"code": self.rep["code"]}).json()
-        self.path = f"/api/calls/{self.rep['code']}/audio"
 
-    def microphones(self, transcribe):
-        return patch.object(app.state, "transcribe", transcribe)
+    def auth(self, actor):
+        return {"Authorization": f"Bearer {actor['token']}"}
 
-    def start(self, socket, token):
-        socket.send_json({"token": token, "language": "kn-IN", "rate": 48000, "id": str(uuid4())})
+    def view(self, actor):
+        return self.client.get(f"/api/calls/{self.rep['code']}", headers=self.auth(actor)).json()
 
-    def test_audio_protocol_saves_a_customer_turn_and_triggers_lookup(self):
-        async def stub_transcribe(socket, language, rate):
+    def signal(self, actor, kind, sdp=None):
+        return self.client.post(
+            f"/api/calls/{self.rep['code']}/voice", headers=self.auth(actor), json={"kind": kind, "sdp": sdp},
+        )
+
+
+class VoiceSignalling(Call):
+    def test_offer_reaches_customer_and_answer_reaches_rep(self):
+        self.assertEqual(self.signal(self.rep, "offer", "rep-offer").status_code, 200)
+        incoming = self.view(self.customer)["voice"]
+        self.assertEqual((incoming["state"], incoming["offer"]), ("ringing", "rep-offer"))
+        self.assertNotIn("offer", self.view(self.rep)["voice"])
+        self.assertEqual(self.signal(self.customer, "answer", "customer-answer").status_code, 200)
+        outgoing = self.view(self.rep)["voice"]
+        self.assertEqual((outgoing["state"], outgoing["answer"]), ("active", "customer-answer"))
+
+    def test_only_the_rep_can_ring_and_only_a_ringing_call_can_be_answered(self):
+        self.assertEqual(self.signal(self.customer, "offer", "x").status_code, 403)
+        self.assertEqual(self.signal(self.customer, "answer", "x").status_code, 409)
+
+    def test_either_side_can_hang_up_and_the_rep_can_call_again(self):
+        self.signal(self.rep, "offer", "first")
+        self.signal(self.customer, "answer", "reply")
+        self.signal(self.customer, "hangup")
+        ended = self.view(self.rep)["voice"]
+        self.assertEqual((ended["state"], ended["ended_by"]), ("ended", "customer"))
+        self.signal(self.rep, "offer", "second")
+        again = self.view(self.customer)["voice"]
+        self.assertEqual((again["state"], again["attempt"], again["offer"]), ("ringing", 2, "second"))
+
+    def test_offer_without_connection_details_is_rejected(self):
+        self.assertEqual(self.signal(self.rep, "offer").status_code, 422)
+
+
+class LiveCaptions(Call):
+    def captions(self, stub):
+        return patch.object(app.state, "captions", stub)
+
+    def start(self, socket, actor):
+        socket.send_json({"token": actor["token"], "language": "kn-IN", "rate": 48000})
+
+    def test_each_finished_phrase_becomes_a_turn_with_a_lookup(self):
+        async def stub(socket, language, rate, on_phrase):
             self.assertEqual((language, rate), ("kn-IN", 48000))
             self.assertEqual(await socket.receive_bytes(), bytes(2048))
-            self.assertEqual(await socket.receive_text(), "stop")
-            await socket.send_json({"type": "interim", "text": "Order missing"})
-            return "Order missing"
+            await on_phrase("Hello")
+            await on_phrase("My order never arrived")
 
-        with self.microphones(stub_transcribe):
-            with self.client.websocket_connect(self.path) as socket:
-                self.start(socket, self.customer["token"])
-                self.assertEqual(socket.receive_json(), {
-                    "type": "ready", "speaker": "customer", "max_seconds": MAX_AUDIO_SECONDS,
-                })
-                socket.send_bytes(bytes(2048))
-                socket.send_text("stop")
-                self.assertEqual(socket.receive_json()["type"], "interim")
-                self.assertEqual(socket.receive_json()["type"], "saved")
-                self.assertEqual(socket.receive()["type"], "websocket.close")
-        state = self.client.get(
-            f"/api/calls/{self.rep['code']}",
-            headers={"Authorization": f"Bearer {self.rep['token']}"},
-        ).json()
-        self.assertEqual(state["turns"][0]["text"], "Order missing")
+        with self.captions(stub), self.client.websocket_connect(f"/api/calls/{self.rep['code']}/audio") as socket:
+            self.start(socket, self.customer)
+            self.assertEqual(socket.receive_json()["type"], "ready")
+            socket.send_bytes(bytes(2048))
+            self.assertEqual([socket.receive_json()["type"] for _ in range(3)], ["saved", "saved", "rollover"])
+        state = self.view(self.rep)
+        self.assertEqual([(turn["speaker"], turn["text"]) for turn in state["turns"]],
+                         [("customer", "Hello"), ("customer", "My order never arrived")])
         self.assertEqual(state["lookup"]["status"], "ready")
+        self.assertIn("QB-1042", {item["data"]["id"] for item in state["lookup"]["evidence"]})
 
-    def test_saves_voice_transcript_longer_than_the_typed_turn_limit(self):
-        transcript = "Mera order status please. " * 55 + "Check the delivery time."
-        self.assertGreater(len(transcript), 1200)
+    def test_unauthorized_socket_never_starts_captions(self):
+        stub = AsyncMock()
+        with self.captions(stub), self.client.websocket_connect(f"/api/calls/{self.rep['code']}/audio") as socket:
+            socket.send_json({"token": "this-token-is-not-valid", "language": "kn-IN", "rate": 48000})
+            self.assertEqual(socket.receive_json()["type"], "error")
+        stub.assert_not_called()
 
-        async def stub_transcribe(socket, language, rate):
-            await socket.receive_text()
-            return transcript
+    def test_local_mode_explains_that_captions_need_cloud(self):
+        with self.client.websocket_connect(f"/api/calls/{self.rep['code']}/audio") as socket:
+            self.start(socket, self.customer)
+            self.assertIn("Google Cloud", socket.receive_json()["message"])
 
-        with self.microphones(stub_transcribe):
-            with self.client.websocket_connect(self.path) as socket:
-                self.start(socket, self.customer["token"])
-                self.assertEqual(socket.receive_json()["type"], "ready")
-                socket.send_text("stop")
-                self.assertEqual(socket.receive_json()["type"], "saved")
-                self.assertEqual(socket.receive()["type"], "websocket.close")
-        state = self.client.get(
-            f"/api/calls/{self.rep['code']}",
-            headers={"Authorization": f"Bearer {self.rep['token']}"},
-        ).json()
-        self.assertEqual(state["turns"][0]["text"], transcript)
-
-    def test_unauthorized_socket_never_starts_transcription(self):
-        transcribe = AsyncMock()
-        with self.microphones(transcribe):
-            with self.client.websocket_connect(self.path) as socket:
-                self.start(socket, "this-token-is-not-valid")
-                self.assertEqual(socket.receive_json()["type"], "error")
-            transcribe.assert_not_called()
-
-    def test_disconnected_audio_leaves_the_session_usable(self):
-        async def stub_transcribe(socket, language, rate):
+    def test_disconnected_captions_leave_the_call_usable(self):
+        async def stub(socket, language, rate, on_phrase):
             await socket.receive_bytes()
 
-        with self.microphones(stub_transcribe):
-            with self.client.websocket_connect(self.path) as socket:
-                self.start(socket, self.customer["token"])
-                self.assertEqual(socket.receive_json()["type"], "ready")
+        with self.captions(stub), self.client.websocket_connect(f"/api/calls/{self.rep['code']}/audio") as socket:
+            self.start(socket, self.customer)
+            self.assertEqual(socket.receive_json()["type"], "ready")
         response = self.client.post(
-            f"/api/calls/{self.rep['code']}/turns",
-            headers={"Authorization": f"Bearer {self.customer['token']}"},
+            f"/api/calls/{self.rep['code']}/turns", headers=self.auth(self.customer),
             json={"id": str(uuid4()), "language": "kn-IN", "text": "Order missing"},
         )
         self.assertEqual(response.status_code, 200)

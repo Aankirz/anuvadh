@@ -1,6 +1,6 @@
 # Anuvadh
 
-Anuvadh is a two-device customer support demo. Both people can type or capture microphone turns in their chosen language. The rep sees the conversation, order details, relevant company policies, and suggested replies. The rep can confirm a demo refund request or escalation. Demo actions save a case reference for the call.
+Anuvadh is a two-device customer support demo. The rep calls the customer from the browser (a direct browser-to-browser voice call), and each side's speech is captioned live in the chosen language. Typing still works. The rep sees the conversation, order details, relevant company policies, and suggested replies. The rep can confirm a demo refund request or escalation. Demo actions save a case reference for the call.
 
 The company, customer records, orders, and policies in this repo are fictional. Speech turns are shown as transcripts in the spoken language. The two people can hear each other in person or on a separate call.
 
@@ -51,7 +51,7 @@ ANUVADH_MODE=local .venv/bin/python -m uvicorn server.app:app --host 127.0.0.1 -
 4. Send a reply from the support desk. Both tabs should show it. Agent notes, drafts, order facts, and case controls stay on the rep screen.
 5. Rebuild the Next.js frontend after changes to `web/`. Restart Uvicorn after backend changes, or add `--reload` during development. The backend serves the built frontend from `web/out`.
 
-Local mode is for typed and scripted turns. It stores calls in memory, so restarting the server clears them. A phone treats `localhost` as the phone itself. Use the shared **HTTPS** Cloud Run deployment for a two-device microphone test.
+Local mode is for typed and scripted turns. It stores calls in memory, so restarting the server clears them. A phone treats `localhost` as the phone itself. Use the shared **HTTPS** Cloud Run deployment for a two-device voice call.
 
 ### Optional cached preview
 
@@ -69,7 +69,7 @@ node scripts/build-preview.cjs $preview
 1. Sign in to the [Google Cloud Console](https://console.cloud.google.com/) and select the team’s **anuvadh** project. Copy its actual **project ID** from the project picker.
 2. Open **Cloud Run → Services → anuvadh**. Copy the **Service URL** and add `/support/` to open the rep screen.
 3. Open **Security → Secret Manager → anuvadh-support-key → Versions**. Ask the project owner for permission to access this specific secret if you can see the secret but cannot access its value. Enter the enabled version’s value into **Support access key**. Anyone testing the customer side only needs the join link.
-4. Start a call, click **Copy join link**, and open it on the phone. On each device, select the language you’ll speak, allow microphone access, and tap **Start speaking**. Tap **Finish speaking** after your turn. A turn can last up to 90 seconds.
+4. Start a call, click **Copy join link**, and open it on the phone. On each device, select the language you’ll speak. The rep clicks **Call customer**, the customer taps **Answer**, and both allow microphone access. Each finished phrase appears as a turn and updates Agent assist. Either side can hang up; the rep can call again.
 
    With either Hindi or English selected, you can switch between the two mid-sentence. The live preview comes from Google Speech-to-Text. After you tap **Finish speaking**, Gemini Transcribe checks the complete recording and saves the bilingual result. Hindi can appear in Roman script. Try saying “Maine payment kar diya hai but I still need my refund reference number” and check that both screens show both parts in the saved turn.
 
@@ -266,7 +266,7 @@ Test refund and escalation controls with fictional orders only. A case is create
 | Symptom | What to check |
 | --- | --- |
 | Support page returns **503** locally | Build the frontend and restart Uvicorn so it mounts `web/out`. |
-| No mic button or access denied | `/api/config` must return cloud mode. Open via HTTPS for testing from a phone. Allow microphone access in the browser and choose the spoken language. |
+| No call button or access denied | `/api/config` must return cloud mode. Open via HTTPS for testing from a phone. Allow microphone access in the browser and choose the spoken language. |
 | Google API returns **403** | Check project selection, enabled APIs, ADC, and quota project. Then check the specific permission for the call that failed. |
 | Cloud SQL login fails | Ensure IAM database auth is enabled, the username matches the ADC or runtime identity, and database grants exist. Confirm the connector can reach the Cloud SQL API and the instance. |
 | Search returns no policy | Verify `SEARCH_SERVING_CONFIG`, check that the script imported the documents, and confirm that indexing has completed. |
@@ -281,7 +281,8 @@ Test refund and escalation controls with fictional orders only. A case is create
 | --- | --- |
 | Call screens, polling, and the reply composer | [web/app/desk.js](web/app/desk.js), [web/app/api.js](web/app/api.js) |
 | Agent assist panel and case controls | [web/app/assist.js](web/app/assist.js) |
-| Browser recording and PCM capture | [web/app/microphone.js](web/app/microphone.js), [web/public/pcm-worklet.js](web/public/pcm-worklet.js) |
+| Voice call (browser to browser) | [web/app/voice.js](web/app/voice.js), call setup in [server/sessions.py](server/sessions.py) |
+| Live captions and PCM capture | [web/app/captions.js](web/app/captions.js), [web/public/pcm-worklet.js](web/public/pcm-worklet.js), [server/speech.py](server/speech.py) |
 | API, mode setup, speech streaming, and call state | [server/app.py](server/app.py), [server/speech.py](server/speech.py), [server/sessions.py](server/sessions.py) |
 | Reading intent from the conversation | [server/intents.py](server/intents.py), [server/food_safety.py](server/food_safety.py) |
 | Finding evidence (keyword search locally, Gemini in cloud) | [server/lookup.py](server/lookup.py), [server/gemini.py](server/gemini.py), [server/evidence.py](server/evidence.py) |

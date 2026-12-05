@@ -19,7 +19,15 @@ def policy_fields(row):
     return {key: str(row[key]) for key in POLICY_FIELDS}
 
 
+CUSTOMER_COLUMNS = "id, name, city, tier, language"
+
+
 class SampleEvidence:
+    """Local stand-in for the database, read from the same fixtures the seed script loads into Cloud SQL."""
+
+    async def customers(self):
+        return sorted(CUSTOMERS, key=lambda row: row["name"])
+
     async def customer(self, customer_id):
         return next((row for row in CUSTOMERS if row["id"] == customer_id), None)
 
@@ -55,7 +63,7 @@ class GoogleEvidence:
         self.connector = None
         self.lock = asyncio.Lock()
 
-    async def fetch(self, sql, *args):
+    async def fetch_all(self, sql, *args):
         from google.cloud.sql.connector import create_async_connector
 
         async with self.lock:
@@ -65,16 +73,19 @@ class GoogleEvidence:
             driver="asyncpg", enable_iam_auth=True, **self.database,
         )
         try:
-            row = await connection.fetchrow(sql, *args)
-            return dict(row) if row else None
+            return [dict(row) for row in await connection.fetch(sql, *args)]
         finally:
             await connection.close()
 
+    async def fetch(self, sql, *args):
+        rows = await self.fetch_all(sql, *args)
+        return rows[0] if rows else None
+
+    async def customers(self):
+        return await self.fetch_all(f"SELECT {CUSTOMER_COLUMNS} FROM customers ORDER BY name")
+
     async def customer(self, customer_id):
-        return await self.fetch(
-            "SELECT id, name, city, tier, language FROM customers WHERE id = $1",
-            customer_id,
-        )
+        return await self.fetch(f"SELECT {CUSTOMER_COLUMNS} FROM customers WHERE id = $1", customer_id)
 
     async def order(self, customer_id, requested=None):
         order = await self.fetch(
