@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { request } from '@/lib/api';
-import { createOriginalVolume, createTranslationOutput } from '@/lib/translation-audio';
+import { createOriginalVolume, createTranslationOutput, ORIGINAL_UNDER_TRANSLATION } from '@/lib/translation-audio';
 
 // Public STUN only: calls between networks that block direct connections would also need a TURN server.
 const ICE_SERVERS = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }];
@@ -145,7 +145,11 @@ export function useVoiceCall(call, role, voice, translating) {
         }
         return;
       }
-      if (audio.current) audio.current.srcObject = stream;
+      if (audio.current) {
+        // Quiet from the first word: the volume check only starts once the interpreted track arrives.
+        audio.current.volume = hearing.current ? ORIGINAL_UNDER_TRANSLATION : 1;
+        audio.current.srcObject = stream;
+      }
       setRemoteStream(stream);
     };
     setTranslation(translation);
@@ -216,6 +220,7 @@ export function useVoiceCall(call, role, voice, translating) {
 
   useEffect(() => {
     hearing.current = hearTranslation && translating;
+    if (audio.current) audio.current.volume = hearing.current ? ORIGINAL_UNDER_TRANSLATION : 1;
     if (translationAudio.current) translationAudio.current.muted = !hearTranslation;
   }, [hearTranslation, translating, remoteStream, translation]);
 

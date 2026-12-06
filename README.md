@@ -6,6 +6,8 @@ The company, customer records, orders, and policies in this repo are fictional. 
 
 ## Architecture
 
+![Anuvadh architecture: two browsers on a WebRTC call, the Cloud Run backend sending each microphone to Gemini Live for captions and spoken translation, Gemini Flash Lite and ADK for text translation and next steps, DLP and Gemini for hiding personal data, and the QuickBite CRM](docs/architecture.png)
+
 ### System overview
 
 ```mermaid
