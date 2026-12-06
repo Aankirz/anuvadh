@@ -19,6 +19,7 @@ from .crm import PENDING, CrmEvidence, attach, file_case_action, file_ticket
 from .evidence import GoogleEvidence, SampleEvidence, VertexPolicies
 from .guidance import advise, record_case_action
 from .insights import insights
+from .metrics import Meter, add_usage
 from .intents import LANGUAGES
 from .lookup import keyword_search, lookup
 from .privacy import GoogleMasker, masked_record, regex_masker
@@ -510,10 +511,12 @@ async def live_audio(socket, code):
     listener = listener_language(session, authorize(session, token))
     target = voice_target(language, listener) if start.get("translate") and app.state.interpret else None
     tasks = set()
+    meter = Meter(rate)
     latest = await app.state.evidence.order(session["customer_id"])
     orders = tuple(dict.fromkeys([*session.get("orders", []), *([latest["id"]] if latest else [])]))
 
     async def on_interim(text):
+        meter.interim()
         await socket.send_json({"type": "interim", "text": text})
 
     async def on_phrase(text):
@@ -521,6 +524,7 @@ async def live_audio(socket, code):
             text = await app.state.tidy(text, language, orders[-1] if orders else None)
         turn = SpeechTurn(id=uuid4(), language=language, text=text[:MAX_SPEECH_TURN_CHARS])
         turn_id, request = await save_turn(code, token, turn)
+        meter.phrase()
         for job in (run_lookup(code, turn_id, request), run_translation(code, turn_id, request)):
             task = asyncio.create_task(job)
             tasks.add(task)
@@ -533,15 +537,34 @@ async def live_audio(socket, code):
     await socket.send_json({"type": "ready"})
     if start.get("translate") and listener != language and target is None:
         await on_status("unavailable")
-    pump, streams = fan_out(browser_audio(socket, rate), 2 if target else 1)
+    async def heard():
+        async for chunk in browser_audio(socket, rate):
+            meter.audio_in(chunk)
+            yield chunk
+
+    async def play(chunk):
+        meter.audio_out(chunk)
+        await socket.send_bytes(chunk)
+
+    pump, streams = fan_out(heard(), 2 if target else 1)
     jobs = [pump, app.state.captions(streams[0], language, rate, on_interim, on_phrase, hints=orders)]
     if target:
-        jobs.append(app.state.interpret(streams[1], rate, target, socket.send_bytes, on_status, orders=orders))
+        jobs.append(app.state.interpret(streams[1], rate, target, play, on_status, orders=orders))
     try:
         async with asyncio.timeout(STREAM_SECONDS + 30):
             await all_or_nothing(jobs)
     finally:
         await asyncio.gather(*tasks, return_exceptions=True)
+        await save_usage(code, meter.report(translated=target is not None))
+
+
+async def save_usage(code, report):
+    if not report["caption_seconds"]:
+        return
+    try:
+        await app.state.sessions.change(code, lambda session: session and add_usage(session, report))
+    except Exception as error:  # noqa: BLE001 - a missed measurement must never break the call
+        logger.warning("Call usage was not saved (%s)", type(error).__name__)
 
 
 @app.websocket("/api/calls/{code}/audio")

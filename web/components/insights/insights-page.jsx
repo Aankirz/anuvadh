@@ -84,6 +84,35 @@ function Panel({ title, detail, children, className }) {
   </section>;
 }
 
+function timing(spread) {
+  return spread ? `${spread.median} s` : NO_DATA;
+}
+
+function usd(value) {
+  return value == null ? NO_DATA : `$${value < 0.01 ? value.toFixed(4) : value.toFixed(3)}`;
+}
+
+/** Live speed measured on every phrase of real calls, and the Gemini audio cost they used. */
+function SpeedAndCost({ performance }) {
+  if (!performance) return null;
+  const { phrase_saved: saved, voice_start: voice, cost } = performance;
+  const rows = [
+    ['Phrase saved after the speaker stops', timing(saved), saved && `slowest ${saved.slowest} s · ${saved.count} phrases`],
+    ['Translated voice starts after the first word', timing(voice), voice && `slowest ${voice.slowest} s`],
+    ['Gemini cost per call', usd(cost.per_call_usd), cost.calls ? `${cost.calls} measured ${cost.calls === 1 ? 'call' : 'calls'}` : 'No measured calls yet'],
+    ['Gemini cost per call minute', usd(cost.per_minute_usd), 'Estimate at Gemini Live API audio prices'],
+  ];
+  return <dl className="flex flex-col divide-y rounded-xl border">
+    {rows.map(([label, value, detail]) => <div key={label} className="flex items-baseline justify-between gap-4 px-4 py-3">
+      <div>
+        <dt className="text-sm">{label}</dt>
+        {detail && <dd className="text-xs text-muted-foreground">{detail}</dd>}
+      </div>
+      <dd className="font-mono text-lg font-semibold tabular-nums">{value}</dd>
+    </div>)}
+  </dl>;
+}
+
 function OutcomeStrip({ outcomes }) {
   const total = outcomes.reduce((sum, item) => sum + item.count, 0);
   if (!total) return null;
@@ -212,6 +241,9 @@ function Dashboard({ data, onRefresh }) {
       <div className="flex flex-col gap-10">
         {selected && <CallDetail call={selected} onClose={() => setSelected(null)} />}
         <Panel title="Outcomes"><OutcomeStrip outcomes={data.outcomes} /></Panel>
+        <Panel title="Speed and cost" detail="Measured on live calls with voice captions.">
+          <SpeedAndCost performance={data.performance} />
+        </Panel>
         <Panel title="What customers call about"><Bars items={data.intents} empty="No reasons recorded." /></Panel>
         <Panel title="Coaching focus" detail="Quality checks reps miss most often.">
           <Bars items={data.coaching} tone="bg-warning" empty="No missed checks." />
