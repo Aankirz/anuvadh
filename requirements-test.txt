@@ -1,2 +1,5 @@
 -r requirements.txt
 httpx>=0.28,<1
+# The speech tests build real Chirp 3 and Gemini Live settings objects.
+google-cloud-speech>=2.30,<3
+google-genai>=3.7,<4
