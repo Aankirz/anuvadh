@@ -391,6 +391,28 @@ Test refund and escalation controls with fictional orders only. A case is create
 | Cloud SQL demo stops returning data | Check the instance state and trial expiration in **Cloud SQL → instance → Overview**. |
 | Agent assist fails or gives the wrong advice | In Cloud Run logs, check whether lookup failed or returned no match. Record the exact words, selected language, demo customer, order shown, suggested reply, and action buttons. |
 
+## Speed and noise benchmark
+
+`bench/latency.py` runs the production audio path: one microphone stream feeding Gemini Live captions and Gemini
+Live Translate at the same time. It covers English, Hindi, Kannada and Telugu calls, clean and under made-up
+call-center chatter and street traffic at 10, 5 and 0 dB. Each run goes through two audio paths: the raw
+microphone, and the browser path (the app's 200 Hz rumble filter plus noise reduction like Chrome's).
+
+```bash
+GOOGLE_CLOUD_PROJECT=<project> .venv/bin/python -m bench.latency   # needs ffmpeg; writes bench/results/latency.md
+```
+
+Latest results, browser path (medians, times from the start of speech):
+
+| Noise | First caption word | Phrase saved after speech ends | Translated voice starts | Caption error | Order no. kept in translation |
+|---|---|---|---|---|---|
+| clean | 1.1 s | 2.0 s | 3.4 s | 10.6% | 4/4 |
+| call-center 5 dB | (background talk captured) | 2.0 s | 1.8 s | 6.1% | 3/4 |
+| street 5 dB | 1.4 s | 1.9 s | 3.6 s | 17.0% | 4/4 |
+| street 0 dB | 1.1 s | 1.6 s | 1.6 s | 1.2% | 2/4 |
+
+Known gap: other people talking near the caller are captioned and translated as if they were the caller.
+
 ## Where to continue development
 
 | Area | Start here |
