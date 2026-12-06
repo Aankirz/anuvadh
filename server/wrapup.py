@@ -8,6 +8,7 @@ from datetime import datetime
 
 from fastapi import HTTPException
 
+from .enterprises import enterprise_id, record_noun
 from .food_safety import food_safety_context
 from .intents import ORDER_ID, REFUND_INTENTS, Intent, asks_for_supervisor, declines_refund
 
@@ -30,27 +31,45 @@ INTENT_LABELS = {
     Intent.CONFIRM_ORDER: "Order not identified",
     Intent.ORDER_NUMBER: "Order lookup",
     Intent.ORDER_IN_TRANSIT: "Order on the way",
+    Intent.CLAIM_SUMMARY: "Claim paid less or rejected",
+    Intent.ROOM_RENT: "Room rent cut",
+    Intent.WRONG_CUT: "Wrong cut on medicines or tests",
+    Intent.PRE_HOSPITAL: "Bills before admission",
+    Intent.OUTSIDE_BILLS: "Bills paid outside the hospital",
+    Intent.POST_HOSPITAL: "Bills after discharge",
+    Intent.ALCOHOL_NOTE: "Alcohol remark on claim",
+    Intent.CLAIM_DOCUMENTS: "Claim documents",
+    Intent.GRIEVANCE: "Grievance",
+    Intent.SCHEMES: "Government schemes",
+}
+CLAIM_INTENTS = {
+    Intent.CLAIM_SUMMARY, Intent.ROOM_RENT, Intent.WRONG_CUT, Intent.PRE_HOSPITAL, Intent.OUTSIDE_BILLS,
+    Intent.POST_HOSPITAL, Intent.ALCOHOL_NOTE, Intent.CLAIM_DOCUMENTS, Intent.GRIEVANCE, Intent.SCHEMES,
 }
 # Most serious first: the call is filed under the most serious thing the customer raised.
 INTENT_PRIORITY = [
     Intent.FOOD_SAFETY, Intent.REVIEW_ESCALATION, Intent.CHECK_REFUND, Intent.REFUND_STATUS,
     Intent.CHECK_DELIVERY, Intent.CONFIRM_ORDER, Intent.ORDER_IN_TRANSIT, Intent.ORDER_NUMBER, Intent.WITHDRAW_ESCALATION,
     Intent.FOOD_SAFETY_RETRACTED,
+    Intent.GRIEVANCE, Intent.WRONG_CUT, Intent.CLAIM_SUMMARY, Intent.OUTSIDE_BILLS, Intent.PRE_HOSPITAL,
+    Intent.POST_HOSPITAL, Intent.ALCOHOL_NOTE, Intent.ROOM_RENT, Intent.CLAIM_DOCUMENTS, Intent.SCHEMES,
 ]
 TICKET_ROUTES = {
     Intent.FOOD_SAFETY: ("Food safety", "urgent", 4),
     Intent.REVIEW_ESCALATION: ("Supervisor desk", "high", 24),
+    Intent.GRIEVANCE: ("Grievance cell", "high", 24),
+    **{intent: ("Claims review", "normal", 72) for intent in CLAIM_INTENTS - {Intent.GRIEVANCE}},
 }
 DEFAULT_ROUTE = ("Refunds", "normal", 48)
 FOLLOW_UP_ROUTE = ("Customer care", "normal", 24)
 SLOW_REPLY_SECONDS = 45
-ACTION_INTENTS = REFUND_INTENTS | {Intent.REVIEW_ESCALATION, Intent.FOOD_SAFETY}
+ACTION_INTENTS = REFUND_INTENTS | {Intent.REVIEW_ESCALATION, Intent.FOOD_SAFETY, Intent.WRONG_CUT, Intent.GRIEVANCE}
 
 GREETING = re.compile(r"\b(hello|hi|namaste|namaskara|vanakkam|thank you for calling|good (morning|afternoon|evening)|welcome)\b", re.I)
 EMPATHY = re.compile(r"\b(sorry|apologi[sz]e|understand|i hear you|that must|frustrating)\b", re.I)
 NEXT_STEP = re.compile(r"\b(i('| wi)ll|we('| wi)ll|update|within|by (today|tomorrow)|next step|review|submitted|raised|escalat)", re.I)
 OVERPROMISE = re.compile(r"\b(guarantee[d]?|definitely (get|refund)|100 ?%|promise you|right away you will get)\b", re.I)
-ORDER_MENTION = re.compile(rf"{ORDER_ID.pattern}|\border (?:number|id)\b", re.I)
+ORDER_MENTION = re.compile(rf"{ORDER_ID.pattern}|\b(?:order|claim|policy) (?:number|id)\b", re.I)
 
 
 def customer_turns(session):
@@ -107,6 +126,9 @@ def unresolved_reason(session, intent, outcome):
         return "Lookup failed during the call"
     if intent == Intent.CONFIRM_ORDER or lookup.get("missing_order"):
         return "Order could not be identified"
+    if intent in CLAIM_INTENTS:
+        return {"escalated": "Sent to the grievance cell", "refund_requested": "Claim review awaiting the claims team"}.get(
+            outcome, "Customer to send bills or documents")
     if outcome == "escalated":
         return "Customer asked for a supervisor" if customer_asked_for_supervisor(session) else "Refund needs supervisor approval"
     if outcome == "refund_requested":
@@ -143,6 +165,7 @@ def scorecard(session, intent, live=False):
     """Rule-based QA on every call (not a sample). Each failed check comes with a coaching tip."""
     rep_turns = [turn for turn in session["turns"] if turn["speaker"] == "rep"]
     rep_text = " ".join(turn["text"] for turn in rep_turns)
+    noun = record_noun(session.get("enterprise"))
     actions = session.get("case_actions", [])
     # A request the customer later withdrew needs no action; a closing "okay, thanks" does not withdraw it.
     needed_action = intent in ACTION_INTENTS and not customer_withdrew(session)
@@ -150,12 +173,12 @@ def scorecard(session, intent, live=False):
     checks = [
         check("greeting", "Opened the call warmly", rep_turns and GREETING.search(rep_turns[0]["text"]),
               "Open with a greeting and your name before the problem."),
-        check("verify", "Confirmed the order", ORDER_MENTION.search(rep_text) or any(a.get("order_id") for a in actions),
-              "Read the order number back to the customer before acting.", 2),
+        check("verify", f"Confirmed the {noun}", ORDER_MENTION.search(rep_text) or any(a.get("order_id") for a in actions),
+              f"Read the {noun} number back to the customer before acting.", 2),
         check("empathy", "Acknowledged the problem", EMPATHY.search(rep_text),
-              "Acknowledge the problem (for example, “I’m sorry your order didn’t arrive”)."),
+              "Acknowledge the problem (for example, “I’m sorry about this”)."),
         check("action", "Took the recommended action", actions or not needed_action,
-              "Record the refund or escalation Agent assist recommended before ending the call.", 3),
+              "Record the action Agent assist recommended before ending the call.", 3),
         check("next_step", "Told the customer what happens next", NEXT_STEP.search(rep_text),
               "Close with the next step and when they will hear back."),
         check("policy", "Made no promises outside policy", not OVERPROMISE.search(rep_text),
@@ -195,16 +218,19 @@ def order_ids(session):
 
 def summarize(customer, intent, outcome, session):
     orders = sorted(order_ids(session) | {a["order_id"] for a in session.get("case_actions", [])})
-    order = f" about order {', '.join(orders)}" if orders else ""
+    noun = record_noun(session.get("enterprise"))
+    order = f" about {noun} {', '.join(orders)}" if orders else ""
     raised = INTENT_LABELS.get(intent, "General question")
+    refund = "claim review" if noun == "claim" else "refund request"
     done = "; ".join(
-        f"{'refund request' if a['kind'] == 'refund' else 'escalation'} {a['id']} recorded"
+        f"{refund if a['kind'] == 'refund' else 'escalation'} {a['id']} recorded"
         for a in session.get("case_actions", [])
     )
     sentences = [f"{customer['name']} ({customer['tier']}, {customer['city']}) called. Reason: {raised}{order}."]
     if done:
         sentences.append(done[0].upper() + done[1:] + ".")
-    sentences.append(f"Outcome: {OUTCOMES[outcome].lower()}.")
+    said = "claim review raised" if noun == "claim" and outcome == "refund_requested" else OUTCOMES[outcome].lower()
+    sentences.append(f"Outcome: {said}.")
     return " ".join(sentences)
 
 
@@ -231,7 +257,7 @@ def draft(session, code, customer, ended_at, outcome=None):
     summary = summarize(customer, intent, outcome, session)
     started, finished = call_timing(session, ended_at)
     return {
-        "code": code, "customer": customer, "intent": intent, "intent_label": INTENT_LABELS.get(intent, "General question"),
+        "code": code, "enterprise": session.get("enterprise") or enterprise_id(customer), "customer": customer, "intent": intent, "intent_label": INTENT_LABELS.get(intent, "General question"),
         "intents": session.get("intents", []), "outcome": outcome, "suggested_outcome": suggested,
         "overridden": outcome != suggested, "reason": unresolved_reason(session, intent, outcome), "summary": summary,
         "ticket": ticket_for(code, intent, outcome, session, summary), "qa": scorecard(session, intent),

@@ -8,11 +8,26 @@ export function Mark({ className = 'h-4' }) {
   </svg>;
 }
 
-/** Top bar. The customer screen passes no nav: customers only see their call. */
-export function AppHeader({ section, mode, children, nav = true }) {
+/** The company's mark is its first letter on its brand colour; real logos are not shipped with the demo. */
+function Brand({ enterprise }) {
+  if (!enterprise) return <div className="flex items-center gap-2 font-semibold tracking-tight"><Mark /><span className="max-sm:sr-only">Anuvadh</span></div>;
+  return <div className="flex min-w-0 items-center gap-2.5">
+    <span aria-hidden="true" className="grid size-7 shrink-0 place-items-center rounded-md text-sm font-bold text-white shadow-sm"
+      style={{ backgroundColor: enterprise.accent }}>{enterprise.name[0]}</span>
+    <span className="flex min-w-0 flex-col leading-none">
+      <span className="truncate font-semibold tracking-tight">{enterprise.name}</span>
+      <span className="mt-1 flex items-center gap-1 whitespace-nowrap text-[0.6875rem] text-muted-foreground">
+        powered by <Mark className="h-2.5" /><span className="font-medium text-foreground/80">Anuvadh</span>
+      </span>
+    </span>
+  </div>;
+}
+
+/** Top bar: "<Company> powered by Anuvadh" once a company is chosen. The customer screen passes no nav. */
+export function AppHeader({ section, mode, children, nav = true, enterprise = null }) {
   return <header className="sticky top-0 z-20 border-b bg-background/85 backdrop-blur supports-[backdrop-filter]:bg-background/70">
     <div className="flex h-14 items-center gap-3 px-4 sm:px-6">
-      <div className="flex items-center gap-2 font-semibold tracking-tight"><Mark /><span className="max-sm:sr-only">Anuvadh</span></div>
+      <Brand enterprise={enterprise} />
       {nav ? <nav aria-label="Main" className="flex items-center gap-1 text-sm sm:ml-2">
         {[['Support desk', '/support/'], ['Insights', '/insights/'], ['CRM', '/crm/']].map(([label, href]) =>
           <a key={href} href={href} aria-current={section === label ? 'page' : undefined}

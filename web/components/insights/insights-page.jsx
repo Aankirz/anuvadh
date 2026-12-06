@@ -3,12 +3,14 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ArrowRight, LoaderCircle, RotateCw } from 'lucide-react';
 import { AppHeader } from '@/components/app-header';
+import { EnterpriseSwitch } from '@/components/enterprise-switch';
 import { KeyForm } from '@/components/key-form';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { QaChecks, ScoreRing, TicketCard, formatDuration } from '@/components/desk/wrap-up';
 import { request } from '@/lib/api';
 import { cn } from '@/lib/utils';
+import { labelsOf, useEnterprises } from '@/lib/enterprise';
 import { saveSupportKey, savedSupportKey } from '@/lib/support-key';
 
 const REFRESH_MS = 10000;
@@ -20,12 +22,13 @@ const OUTCOME_LABEL = {
 };
 const when = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
 
-function useInsights(supportKey) {
+function useInsights(supportKey, enterpriseId) {
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
   const load = useCallback(async () => {
+    if (!enterpriseId) return;
     try {
-      const response = await fetch('/api/insights', { headers: supportKey ? { 'X-Support-Key': supportKey } : {}, cache: 'no-store' });
+      const response = await fetch('/api/insights?enterprise=' + encodeURIComponent(enterpriseId), { headers: supportKey ? { 'X-Support-Key': supportKey } : {}, cache: 'no-store' });
       const body = await response.json().catch(() => ({}));
       if (!response.ok) throw Object.assign(new Error(body.detail || 'Insights could not load.'), { status: response.status });
       setData(body);
@@ -33,8 +36,9 @@ function useInsights(supportKey) {
     } catch (problem) {
       setError(problem);
     }
-  }, [supportKey]);
+  }, [supportKey, enterpriseId]);
   useEffect(() => {
+    setData(null);
     void load();
     const timer = setInterval(load, REFRESH_MS);
     return () => clearInterval(timer);
@@ -127,7 +131,7 @@ function OutcomeStrip({ outcomes }) {
   </div>;
 }
 
-function CallsTable({ calls, selected, onSelect }) {
+function CallsTable({ calls, selected, onSelect, outcomeLabel }) {
   return <div className="overflow-x-auto rounded-xl border">
     <table className="w-full min-w-[640px] text-sm">
       <thead className="border-b bg-muted/40 text-left text-xs text-muted-foreground">
@@ -142,7 +146,7 @@ function CallsTable({ calls, selected, onSelect }) {
             <button type="button" className="whitespace-nowrap text-left font-medium outline-none focus-visible:underline" onClick={() => onSelect(call)}>{call.customer?.name}</button>
           </td>
           <td className="px-4 py-3 text-muted-foreground">{call.intent_label}</td>
-          <td className="px-4 py-3"><span className="flex items-center gap-1.5 whitespace-nowrap"><span className={cn('size-1.5 rounded-full', OUTCOME_TONE[call.outcome])} />{OUTCOME_LABEL[call.outcome]}
+          <td className="px-4 py-3"><span className="flex items-center gap-1.5 whitespace-nowrap"><span className={cn('size-1.5 rounded-full', OUTCOME_TONE[call.outcome])} />{outcomeLabel(call.outcome)}
             {call.overridden && <span title="The rep changed the suggested outcome" className="rounded border px-1 text-[0.6875rem] text-muted-foreground">edited</span>}</span></td>
           <td className="px-4 py-3 text-right font-mono tabular-nums">{call.duration_seconds ? formatDuration(call.duration_seconds) : NO_DATA}</td>
           <td className="px-4 py-3 text-right font-mono tabular-nums">{call.qa.score}</td>
@@ -153,12 +157,12 @@ function CallsTable({ calls, selected, onSelect }) {
   </div>;
 }
 
-function CallDetail({ call, onClose }) {
+function CallDetail({ call, onClose, outcomeLabel }) {
   return <aside aria-label={`Call with ${call.customer?.name}`} className="flex flex-col gap-6 rounded-xl border bg-surface p-5 animate-caption-in">
     <div className="flex items-start gap-3">
       <div>
         <h2 className="font-semibold">{call.customer?.name}</h2>
-        <p className="text-sm text-muted-foreground">{call.intent_label} · {OUTCOME_LABEL[call.outcome]} · {formatDuration(call.duration_seconds)}</p>
+        <p className="text-sm text-muted-foreground">{call.intent_label} · {outcomeLabel(call.outcome)} · {formatDuration(call.duration_seconds)}</p>
       </div>
       <Button variant="ghost" size="sm" className="ml-auto" onClick={onClose}>Close</Button>
     </div>
@@ -188,8 +192,9 @@ function headline({ totals, unresolved_reasons: reasons }) {
   return `${open} of ${calls} stayed open. Most common cause: ${reasons[0].label.toLowerCase()}.`;
 }
 
-function Dashboard({ data, onRefresh }) {
+function Dashboard({ data, onRefresh, refundLabel }) {
   const [selected, setSelected] = useState(null);
+  const outcomeLabel = key => key === 'refund_requested' ? refundLabel : OUTCOME_LABEL[key];
   const { totals } = data;
   if (!totals.calls) return <main className="mx-auto flex w-full max-w-md flex-1 flex-col justify-center gap-3 px-4 text-center">
     <h1 className="text-2xl font-semibold tracking-tight">No saved calls yet</h1>
@@ -207,7 +212,7 @@ function Dashboard({ data, onRefresh }) {
     </div>
     <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border bg-border sm:grid-cols-3 xl:grid-cols-6">
       <Stat label="Calls" value={totals.calls} detail={`${totals.open_tickets} ${totals.open_tickets === 1 ? 'ticket' : 'tickets'} raised`} />
-      <Stat label="Resolved on the call" value={`${totals.resolved_share}%`} detail="Includes refunds requested" />
+      <Stat label="Resolved on the call" value={`${totals.resolved_share}%`} detail={`Includes ${refundLabel.toLowerCase()}`} />
       <Stat label="Escalated" value={`${totals.escalated_share}%`} />
       <Stat label="Average handle time" value={seconds(totals.avg_handle_seconds)} />
       <Stat label="After-call work" value={seconds(totals.avg_wrapup_seconds)} detail="Hang-up to saved record" />
@@ -219,11 +224,11 @@ function Dashboard({ data, onRefresh }) {
           <Bars items={data.unresolved_reasons} tone="bg-destructive/80" empty="Every saved call was resolved." />
         </Panel>
         <Panel title="Recent calls" detail="Select a call to see its summary, ticket, quality checks and transcript.">
-          <CallsTable calls={data.calls} selected={selected} onSelect={setSelected} />
+          <CallsTable calls={data.calls} selected={selected} onSelect={setSelected} outcomeLabel={outcomeLabel} />
         </Panel>
       </div>
       <div className="flex flex-col gap-10">
-        {selected && <CallDetail call={selected} onClose={() => setSelected(null)} />}
+        {selected && <CallDetail call={selected} onClose={() => setSelected(null)} outcomeLabel={outcomeLabel} />}
         <Panel title="Outcomes"><OutcomeStrip outcomes={data.outcomes} /></Panel>
         <Panel title="Speed and cost" detail="Measured on live calls with voice captions.">
           <SpeedAndCost performance={data.performance} />
@@ -241,7 +246,8 @@ function Dashboard({ data, onRefresh }) {
 export default function InsightsPage() {
   const [supportKey, setSupportKey] = useState(null);
   useEffect(() => setSupportKey(savedSupportKey()), []);
-  const { data, error, reload } = useInsights(supportKey);
+  const { enterprises, enterprise, select } = useEnterprises();
+  const { data, error, reload } = useInsights(supportKey, enterprise?.id);
 
   function useKey(key) {
     saveSupportKey(key);
@@ -249,12 +255,14 @@ export default function InsightsPage() {
   }
 
   return <div className="flex min-h-dvh flex-col">
-    <AppHeader section="Insights" />
+    <AppHeader section="Insights" enterprise={enterprise}>
+      <EnterpriseSwitch enterprises={enterprises} value={enterprise?.id} onChange={select} />
+    </AppHeader>
     {error?.status === 403 ? <KeyForm title="Support insights" action="Open insights" onSubmit={useKey} message={supportKey ? 'That key was not accepted. Try again.' : 'Enter the support access key to see call insights.'} />
       : error && !data ? <main className="mx-auto flex flex-1 flex-col items-center justify-center gap-3" role="alert">
         <p className="text-sm">{error.message}</p><Button variant="outline" onClick={reload}><RotateCw />Try again</Button></main>
         : !data ? <main className="mx-auto flex w-full max-w-[1280px] flex-col gap-6 px-6 py-8" aria-busy="true">
           <Skeleton className="h-8 w-56" /><Skeleton className="h-24 w-full" /><Skeleton className="h-64 w-full" /></main>
-          : <Dashboard data={data} onRefresh={reload} />}
+          : <Dashboard data={data} onRefresh={reload} refundLabel={labelsOf(enterprise).refund_outcome} />}
   </div>;
 }

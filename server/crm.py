@@ -1,4 +1,4 @@
-"""The QuickBite CRM sandbox (crm/) as the source of customers and live orders, and the place refunds and tickets go.
+"""The CRM sandbox (crm/) as the source of customers and live orders, and the place refunds and tickets go.
 
 Lookups run during the call, so every request has a short timeout. A CRM failure while filing a refund or ticket
 never loses it: the record stays in the call with crm_status "failed".
@@ -15,7 +15,7 @@ from .wrapup import INTENT_LABELS, TICKET_ROUTES
 
 logger = logging.getLogger(__name__)
 CRM_TIMEOUT_SECONDS = 2
-ORDER_FIELDS = ("id", "customer_id", "placed_at", "status", "status_at", "amount_inr", "item")
+ORDER_FIELDS = ("id", "customer_id", "placed_at", "status", "status_at", "amount_inr", "item", "claim")
 PENDING, CREATED, FAILED = "pending", "created", "failed"
 # The CRM's own limits for a call log (crm/main.py).
 MAX_LOGGED_TURNS = 200
@@ -63,7 +63,7 @@ class CrmEvidence:
         """The requested order if it is on this customer's account, else their newest. Status is as of now."""
         orders = await self.get(f"/customers/{segment(customer_id)}/orders") or []
         order = next((row for row in orders if row["id"] == requested), None) if requested else next(iter(orders), None)
-        return order and {key: order[key] for key in ORDER_FIELDS}
+        return order and {key: order[key] for key in ORDER_FIELDS if key in order}
 
     async def account(self, customer):
         """Everything the CRM holds for one customer, for the CRM page."""

@@ -4,7 +4,9 @@ What the rep is told about those facts lives in guidance.py.
 """
 import asyncio
 
+from .enterprises import DEFAULT, is_insurance
 from .food_safety import food_safety_context, food_safety_signal
+from .insurance import insurance_lookup
 from .intents import ORDER_ID, REFUND_INTENTS, Intent, Policy, current_intent, is_pleasantry, keyword_intent, last_order_id
 
 FOOD_SAFETY_QUERY = "food safety contamination cockroach foreign object supervisor"
@@ -48,8 +50,11 @@ def mentioned_order(turns):
     return last_order_id(turns[-1]["text"]) or last_order_id(" ".join(turn["text"] for turn in turns[:-1]))
 
 
-async def lookup(store, fallback, customer_id, turns):
-    """Evidence for the latest turn; an order number not on this customer's account is named, never fetched."""
+async def lookup(store, fallback, customer_id, turns, enterprise=DEFAULT, classify=None):
+    """Evidence for the latest turn; an order number not on this customer's account is named, never fetched.
+    Health insurance calls use their own topics (insurance.py); `classify` is their Gemini topic picker."""
+    if is_insurance(enterprise):
+        return await insurance_lookup(store, customer_id, turns, classify)
     result = await find_evidence(store, fallback, customer_id, turns)
     order = next((item["data"] for item in result.get("evidence", []) if item["kind"] == "order"), None)
     # A missing-order complaint about an order still on its way is a status question, not a refund.

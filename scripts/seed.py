@@ -6,8 +6,9 @@ from pathlib import Path
 DATA = Path(__file__).resolve().parents[1] / "data"
 SCHEMA = """CREATE TABLE IF NOT EXISTS customers (
     id text PRIMARY KEY, name text NOT NULL, city text NOT NULL,
-    tier text NOT NULL, language text NOT NULL
+    tier text NOT NULL, language text NOT NULL, enterprise text NOT NULL DEFAULT 'swiggy'
 );
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS enterprise text NOT NULL DEFAULT 'swiggy';
 CREATE TABLE IF NOT EXISTS orders (
     id text PRIMARY KEY, customer_id text NOT NULL REFERENCES customers(id),
     placed_at timestamptz NOT NULL, status text NOT NULL, status_at timestamptz NOT NULL,

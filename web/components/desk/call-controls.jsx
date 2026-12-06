@@ -24,8 +24,9 @@ function useCallTimer(active) {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 }
 
-export function callStatus(voice, role, customerJoined) {
-  if (voice.incoming) return { text: 'QuickBite Support is calling', tone: 'ringing' };
+export function callStatus(voice, role, customerJoined, brand = '') {
+  const support = `${brand} Support`.trim();
+  if (voice.incoming) return { text: `${support} is calling`, tone: 'ringing' };
   if (voice.stage === 'calling') return { text: role === 'rep' ? 'Ringing the customer' : 'Calling', tone: 'ringing' };
   if (voice.stage === 'connecting') return { text: 'Connecting', tone: 'ringing' };
   if (voice.stage === 'active') return { text: 'On call', tone: 'live' };
@@ -33,13 +34,13 @@ export function callStatus(voice, role, customerJoined) {
   if (role === 'rep') return customerJoined
     ? { text: 'Customer is ready', tone: 'ready' }
     : { text: 'Waiting for the customer to join', tone: 'idle' };
-  return { text: 'Waiting for QuickBite Support to call', tone: 'idle' };
+  return { text: `Waiting for ${support} to call`, tone: 'idle' };
 }
 
 const DOT = { live: 'bg-success', ringing: 'bg-info animate-pulse', ready: 'bg-info', idle: 'bg-muted-foreground/40' };
 
-export function CallStatus({ voice, role, customerJoined, className }) {
-  const status = callStatus(voice, role, customerJoined);
+export function CallStatus({ voice, role, customerJoined, className, brand }) {
+  const status = callStatus(voice, role, customerJoined, brand);
   const timer = useCallTimer(voice.stage === 'active');
   return <p role="status" className={cn('flex items-center gap-2 text-sm', className)}>
     <span className={cn('size-2 shrink-0 rounded-full', DOT[status.tone])} aria-hidden="true" />

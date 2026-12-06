@@ -10,19 +10,19 @@ import { sendTurn } from '@/hooks/use-call-session';
 const time = new Intl.DateTimeFormat('en-IN', { hour: 'numeric', minute: '2-digit' });
 export const USE_REPLY_EVENT = 'anuvadh:use-reply';
 
-function speakerName(speaker, viewer) {
+function speakerName(speaker, viewer, brand) {
   if (speaker === viewer) return 'You';
-  return speaker === 'rep' ? 'QuickBite Support' : 'Customer';
+  return speaker === 'rep' ? `${brand ?? ''} Support`.trim() : 'Customer';
 }
 
-function Turn({ turn, viewer, languages }) {
+function Turn({ turn, viewer, languages, brand }) {
   const mine = turn.speaker === viewer;
   // The other person's words in the viewer's language, with what they actually said underneath.
   const translated = !mine && turn.translation?.text;
   const language = languages[turn.language] ?? turn.language;
   return <li className={cn('flex max-w-[85%] flex-col gap-1 animate-caption-in', mine ? 'ml-auto items-end' : 'items-start')}>
     <div className="flex items-baseline gap-2 px-1 text-xs text-muted-foreground">
-      <span className="font-medium text-foreground/80">{speakerName(turn.speaker, viewer)}</span>
+      <span className="font-medium text-foreground/80">{speakerName(turn.speaker, viewer, brand)}</span>
       <span>{translated ? `Translated from ${language}` : language}</span>
       {turn.at && <time className="font-mono tabular-nums" dateTime={turn.at}>{time.format(new Date(turn.at))}</time>}
     </div>
@@ -43,9 +43,9 @@ function Turn({ turn, viewer, languages }) {
 /**
  * The call transcript, newest at the bottom. The preview is the phrase still being spoken.
  * @param {{ turns?: object[], viewer: 'rep' | 'customer', languages: Record<string, string>,
- *   preview?: string, previewLanguage?: string, emptyText: string, className?: string }} props
+ *   preview?: string, previewLanguage?: string, emptyText: string, className?: string, brand?: string }} props
  */
-export function Transcript({ turns, viewer, languages, preview, previewLanguage, emptyText, className }) {
+export function Transcript({ turns, viewer, languages, preview, previewLanguage, emptyText, className, brand }) {
   const box = useRef(null);
   useEffect(() => {
     box.current?.scrollTo({ top: box.current.scrollHeight, behavior: 'smooth' });
@@ -55,7 +55,7 @@ export function Transcript({ turns, viewer, languages, preview, previewLanguage,
     {!turns?.length && !preview
       ? <p className="grid h-full place-items-center px-6 py-10 text-center text-sm text-muted-foreground text-balance">{emptyText}</p>
       : <ol className="flex flex-col gap-4 p-4 sm:p-6" role="log" aria-label="Conversation" aria-live="polite">
-        {turns?.map(turn => <Turn key={turn.id} turn={turn} viewer={viewer} languages={languages} />)}
+        {turns?.map(turn => <Turn key={turn.id} turn={turn} viewer={viewer} languages={languages} brand={brand} />)}
         {preview && <li className="ml-auto flex max-w-[85%] items-center gap-2 rounded-2xl border border-dashed px-3.5 py-2 text-sm text-muted-foreground animate-caption-in" lang={previewLanguage}>
           <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-info" aria-hidden="true" />{preview}
         </li>}

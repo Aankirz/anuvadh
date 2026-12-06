@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 
 from fastapi import HTTPException
 
+from .enterprises import DEFAULT
 from .intents import Intent, corrects_order
 
 SESSION_SECONDS = 30 * 60
@@ -33,9 +34,10 @@ def authorize(session, token):
     raise HTTPException(403, "This device is no longer on the call. Join again with the call code.")
 
 
-def new_session(customer_id, language, token):
+def new_session(customer_id, language, token, enterprise=DEFAULT):
     return {
         "customer_id": customer_id,
+        "enterprise": enterprise,
         "customer_language": language,
         "expires_at": now() + timedelta(seconds=SESSION_SECONDS),
         "tokens": {"rep": token_hash(token)},
@@ -115,7 +117,7 @@ def append_turn(session, token, turn):
     session["pending_lookup"] = {"turn_id": turn["id"], "speaker": turn["speaker"]}
     if turn["speaker"] == "customer" and not holds_card(session["lookup"]):
         session["lookup"] = {"status": "loading", "turn_id": turn["id"]}
-    return session["customer_id"], copy.deepcopy(session["turns"])
+    return session["customer_id"], copy.deepcopy(session["turns"]), session.get("enterprise", DEFAULT)
 
 
 def complete_lookup(session, turn_id, result):

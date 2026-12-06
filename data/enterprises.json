@@ -1,0 +1,34 @@
+[
+  {
+    "id": "swiggy",
+    "name": "Swiggy",
+    "industry": "Food delivery",
+    "accent": "#FC8019",
+    "labels": {
+      "record": "Order",
+      "records": "Orders",
+      "item": "Item",
+      "refund": "Initiate refund",
+      "refund_done": "Refund pending review",
+      "refund_checks": ["I verified the delivery is missing", "I verified the payment and amount"],
+      "escalate": "Escalate to supervisor",
+      "refund_outcome": "Refund requested"
+    }
+  },
+  {
+    "id": "star-health",
+    "name": "Star Health Insurance",
+    "industry": "Health insurance",
+    "accent": "#1F5FAD",
+    "labels": {
+      "record": "Claim",
+      "records": "Claims",
+      "item": "Treatment",
+      "refund": "Raise claim review",
+      "refund_done": "Claim review raised",
+      "refund_checks": ["I explained each deduction to the customer", "I listed the bills the customer will send"],
+      "escalate": "Escalate to grievance cell",
+      "refund_outcome": "Claim review raised"
+    }
+  }
+]

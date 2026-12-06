@@ -12,6 +12,8 @@ def load(name):
 
 CUSTOMERS = load("customers")
 ORDERS = load("orders")
+# Health insurance claims have the same shape as orders (filed = placed_at, billed = amount_inr) plus a `claim` block.
+CLAIMS = load("claims")
 POLICIES = load("policies")
 
 
@@ -19,7 +21,7 @@ def policy_fields(row):
     return {key: str(row[key]) for key in POLICY_FIELDS}
 
 
-CUSTOMER_COLUMNS = "id, name, city, tier, language"
+CUSTOMER_COLUMNS = "id, name, city, tier, language, enterprise"
 
 
 class SampleEvidence:
@@ -32,7 +34,7 @@ class SampleEvidence:
         return next((row for row in CUSTOMERS if row["id"] == customer_id), None)
 
     async def order(self, customer_id, requested=None):
-        rows = [row for row in ORDERS if row["customer_id"] == customer_id]
+        rows = [row for row in ORDERS + CLAIMS if row["customer_id"] == customer_id]
         if requested:
             return next((row for row in rows if row["id"] == requested), None)
         return max(rows, key=lambda row: row["placed_at"], default=None)
@@ -114,6 +116,9 @@ class GoogleEvidence(VertexPolicies):
         return await self.fetch(f"SELECT {CUSTOMER_COLUMNS} FROM customers WHERE id = $1", customer_id)
 
     async def order(self, customer_id, requested=None):
+        # ponytail: claims are not in Cloud SQL; they are read from the fixture. Add a claims table if they ever change.
+        if any(row["customer_id"] == customer_id for row in CLAIMS):
+            return await SampleEvidence().order(customer_id, requested)
         order = await self.fetch(
             """SELECT id, customer_id, placed_at, status, status_at, amount_inr, item
                FROM orders WHERE customer_id = $1 AND ($2::text IS NULL OR id = $2)

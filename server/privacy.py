@@ -37,7 +37,7 @@ UPI_ID = r"[A-Za-z0-9._-]{2,}@[A-Za-z]{2,}"
 # DLP reads the text as written (98450 12345, +91 98450-12345, ९८४५० १२३४५) and its regexes have no lookbehind,
 # so the edges sit outside group 1 to avoid cutting a mobile number out of a longer number.
 DLP_MOBILE = rf"(?:^|{NOT_DIGIT})((?:\+?91[ -]?|0)?{MOBILE_START}(?:[ -]?{ANY_DIGIT}){{9}})(?:$|{NOT_DIGIT})"
-DLP_ORDER_ID = r"(?i)QB[- ]?[0-9]{4}"
+DLP_ORDER_ID = r"(?i)(?:QB|CL)[- ]?[0-9]{4}"
 NAME_CUES = (r"(?i)(\bname|\bnaam|नाम|ಹೆಸರು|పేరు|\bthis is|\bspeaking (?:with|to)|\bi am|\bmain\b|मैं|\bhusband"
              r"|\bwife|\bson\b|\bdaughter|\bbrother|\bsister|\brider|\bmrs?\b|\bms\b|\bsir\b|\bmadam)")
 BUSINESS_WORDS = r"(?i)(foods|dhaba|restaurant|kitchen|hotel|caf[eé]|bhavan|sweets|फूड्स|ढाबा|ಫುಡ್ಸ್|ಹೋಟೆಲ್|ఫుడ్స్|హోటల్)"

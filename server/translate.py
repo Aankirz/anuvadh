@@ -4,7 +4,7 @@ import asyncio
 import logging
 import re
 
-from .intents import LANGUAGES, ORDER_ID
+from .intents import LANGUAGES, ORDER_ID, order_id
 
 logger = logging.getLogger(__name__)
 
@@ -21,16 +21,16 @@ MAX_BEHIND_CHUNKS = 30
 BUSY_RETRY_SECONDS = 10
 AMOUNT = re.compile(r"\d[\d,]*(?:\.\d+)?")
 SETTING = (
-    "You are interpreting a QuickBite food-delivery support call between a customer and a support agent. "
-    "Keep order numbers like QB-1234, rupee amounts and the name QuickBite exactly as said. "
+    "You are interpreting a customer support call (food delivery or health insurance) between a customer and a support agent. "
+    "Keep order numbers like QB-1234, claim numbers like CL-1234, rupee amounts and company names exactly as said. "
     "Use polite, respectful address (for example आप, not तुम)."
 )
 # Measured on 8 clean calls: without this the interpreter kept the order number in 1 of 8, with it in 7 of 8.
 # That also needs the customer's real order numbers (orders_note): without them it mangled 7 of 8 numbers, and a
 # different number said by the caller was replaced by a listed one in only 2 of 16 calls, so the list stays.
 SPOKEN_ORDERS = (
-    " Order numbers are the letters Q B followed by four digits. Say them digit by digit in the target language, "
-    "for example QB-3107 is 'Q B three one zero seven', and never change or drop a digit."
+    " Order and claim numbers are the letters Q B or C L followed by four digits. Say them digit by digit in the target "
+    "language, for example QB-3107 is 'Q B three one zero seven', and never change or drop a digit."
 )
 TURN_PROMPT = """{setting}{orders}
 Translate this {source} line into {target}. Reply with the translation only.
@@ -51,12 +51,12 @@ def voice_target(source, target):
 
 
 def orders_note(orders):
-    return f" This customer's order numbers: {', '.join(orders)}." if orders else ""
+    return f" This customer's order or claim numbers: {', '.join(orders)}." if orders else ""
 
 
 def numbers(text):
     """Order numbers and amounts, which must survive translation unchanged."""
-    orders = {"QB-" + re.sub(r"\D", "", match) for match in ORDER_ID.findall(text)}
+    orders = {order_id(match) for match in ORDER_ID.findall(text)}
     rest = ORDER_ID.sub(" ", text)
     return orders | {amount.replace(",", "") for amount in AMOUNT.findall(rest)}
 

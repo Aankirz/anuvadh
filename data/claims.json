@@ -1,0 +1,127 @@
+[
+  {
+    "id": "CL-7714", "customer_id": "SH-C201",
+    "placed_at": "2026-11-08T11:20:00+05:30", "status": "Partly paid", "status_at": "2026-11-25T16:05:00+05:30",
+    "amount_inr": 199000, "item": "Liver cirrhosis treatment · Sindhubai Shinde",
+    "claim": {
+      "type": "Reimbursement", "policy_id": "HP-3081", "policy_start": "2023-03-15", "sum_insured_inr": 300000,
+      "patient": {"name": "Sindhubai Shinde", "relation": "Mother", "age": 71, "state": "Maharashtra"},
+      "hospital": "Arogyam Hospital, Latur",
+      "diagnosis": "Decompensated liver cirrhosis caused by Hepatitis B, with fluid in the stomach and bleeding food-pipe veins",
+      "cause": "Hepatitis B (HBsAg positive)",
+      "admitted": "2026-10-28", "discharged": "2026-11-04",
+      "paid_inr": 101866, "co_pay_pct": 20,
+      "room_rent_cap": "₹3,000 a day for a ward, ₹6,000 for ICU",
+      "deductions": [
+        {"head": "Ward and ICU rent above the daily cap", "inr": 13500, "valid": true, "rule": "room-rent"},
+        {"head": "Doctor, nursing and fluid draining cut in the room ratio", "inr": 10000, "valid": true, "rule": "room-rent"},
+        {"head": "Banding procedure above the ₹25,000 limit", "inr": 13000, "valid": true, "rule": "disease-limits"},
+        {"head": "Medicines cut in the room ratio", "inr": 20667, "valid": false, "rule": "no-ratio-cut"},
+        {"head": "Tests cut in the room ratio", "inr": 7000, "valid": false, "rule": "no-ratio-cut"},
+        {"head": "Non-payable items (gloves, kit, diapers)", "inr": 7500, "valid": true, "rule": "non-payables"},
+        {"head": "20% co-pay for members over 61", "inr": 25467, "valid": true, "rule": "co-pay"}
+      ],
+      "remarks": "Cause of liver disease to be confirmed. Future claims will be reviewed under the alcohol exclusion (Excl12).",
+      "hospital_records": [
+        "Referral letter, Dr. Kulkarni, Latur, 20 Oct: sonography, endoscopy and liver tests done before admission",
+        "Admission note: patient brought by ambulance",
+        "Pharmacy note: albumin 20% x4 out of stock, family to buy outside",
+        "Lab report: HBsAg positive",
+        "Discharge advice: fluid draining every month; rifaximin, lactulose, propranolol"
+      ],
+      "unclaimed": [
+        {"item": "Tests, visits and medicines before admission (8 to 20 Oct)", "kind": "pre", "billed_inr": 16000, "eligible_inr": 16000,
+         "source": "Referral letter, 20 Oct"},
+        {"item": "4 albumin injections bought outside the hospital", "kind": "outside", "billed_inr": 16800, "eligible_inr": 16800,
+         "source": "Pharmacy note: albumin out of stock"},
+        {"item": "Ambulance to the hospital", "kind": "ambulance", "billed_inr": 2500, "eligible_inr": 2000,
+         "source": "Admission note: brought by ambulance"},
+        {"item": "Medicines, a check-up and one fluid-draining visit after discharge", "kind": "post", "billed_inr": 13100, "eligible_inr": 13100,
+         "source": "Discharge advice: monthly fluid draining"}
+      ],
+      "post_window_ends": "2027-01-03", "file_extras_by": "2027-01-18", "pending_documents": []
+    }
+  },
+  {
+    "id": "CL-6203", "customer_id": "SH-C202",
+    "placed_at": "2026-11-12T10:05:00+05:30", "status": "Rejected", "status_at": "2026-11-28T12:40:00+05:30",
+    "amount_inr": 142000, "item": "Gall bladder surgery · Sunita Devi",
+    "claim": {
+      "type": "Reimbursement", "policy_id": "HP-1152", "policy_start": "2020-06-01", "sum_insured_inr": 500000,
+      "patient": {"name": "Sunita Devi", "relation": "Self", "age": 58, "state": "Bihar"},
+      "hospital": "Ganga Care Hospital, Patna",
+      "diagnosis": "Gall bladder stones, keyhole removal (laparoscopic cholecystectomy)",
+      "cause": "Gall stones",
+      "admitted": "2026-11-02", "discharged": "2026-11-05",
+      "paid_inr": 0, "co_pay_pct": 0,
+      "room_rent_cap": "No cap",
+      "deductions": [
+        {"head": "Whole claim rejected: diabetes not declared when the policy was bought", "inr": 142000, "valid": false, "rule": "moratorium"}
+      ],
+      "remarks": "Rejected for non-disclosure of diabetes at proposal.",
+      "hospital_records": [
+        "Discharge summary: known diabetic for 2 years, on metformin",
+        "Doctor's note, 25 Oct: sonography and blood tests before surgery"
+      ],
+      "unclaimed": [
+        {"item": "Sonography and blood tests before surgery", "kind": "pre", "billed_inr": 6500, "eligible_inr": 6500,
+         "source": "Doctor's note, 25 Oct"}
+      ],
+      "post_window_ends": "2027-01-04", "file_extras_by": "2027-01-19", "pending_documents": []
+    }
+  },
+  {
+    "id": "CL-5180", "customer_id": "SH-C203",
+    "placed_at": "2026-11-18T09:30:00+05:30", "status": "Partly paid", "status_at": "2026-11-30T15:10:00+05:30",
+    "amount_inr": 345000, "item": "Knee replacement · Mohammed Rafiq",
+    "claim": {
+      "type": "Cashless", "policy_id": "HP-4417", "policy_start": "2021-09-10", "sum_insured_inr": 500000,
+      "patient": {"name": "Mohammed Rafiq", "relation": "Self", "age": 63, "state": "Telangana"},
+      "hospital": "Deccan Ortho Hospital, Hyderabad",
+      "diagnosis": "Total knee replacement, right knee",
+      "cause": "Osteoarthritis",
+      "admitted": "2026-11-14", "discharged": "2026-11-18",
+      "paid_inr": 180000, "co_pay_pct": 10,
+      "room_rent_cap": "No cap",
+      "deductions": [
+        {"head": "Knee replacement above the ₹2,00,000 limit", "inr": 136000, "valid": true, "rule": "disease-limits"},
+        {"head": "Non-payable items", "inr": 9000, "valid": true, "rule": "non-payables"},
+        {"head": "10% co-pay for members over 61", "inr": 20000, "valid": true, "rule": "co-pay"}
+      ],
+      "remarks": "",
+      "hospital_records": [
+        "Discharge advice: 18 physiotherapy sessions over 6 weeks; pain medicines for 1 month"
+      ],
+      "unclaimed": [
+        {"item": "18 physiotherapy sessions after discharge", "kind": "post", "billed_inr": 14400, "eligible_inr": 14400,
+         "source": "Discharge advice: physiotherapy"},
+        {"item": "Medicines after discharge", "kind": "post", "billed_inr": 3600, "eligible_inr": 3600,
+         "source": "Discharge advice: pain medicines"}
+      ],
+      "post_window_ends": "2027-01-17", "file_extras_by": "2027-02-01", "pending_documents": []
+    }
+  },
+  {
+    "id": "CL-4471", "customer_id": "SH-C204",
+    "placed_at": "2026-11-30T20:15:00+05:30", "status": "Query pending", "status_at": "2026-12-02T11:00:00+05:30",
+    "amount_inr": 68000, "item": "Dengue treatment · Vihaan Kulkarni",
+    "claim": {
+      "type": "Cashless", "policy_id": "HP-8820", "policy_start": "2024-01-20", "sum_insured_inr": 1000000,
+      "patient": {"name": "Vihaan Kulkarni", "relation": "Son", "age": 9, "state": "Maharashtra"},
+      "hospital": "Shivneri Children's Hospital, Pune",
+      "diagnosis": "Dengue fever with low platelets",
+      "cause": "Dengue",
+      "admitted": "2026-11-26", "discharged": "2026-11-30",
+      "paid_inr": 0, "co_pay_pct": 0,
+      "room_rent_cap": "No cap",
+      "deductions": [],
+      "remarks": "Query raised: indoor case papers and platelet count reports.",
+      "hospital_records": [
+        "Indoor case papers and platelet reports are held by the hospital (network hospital)"
+      ],
+      "unclaimed": [],
+      "post_window_ends": "2027-01-29", "file_extras_by": "2027-02-13",
+      "pending_documents": ["Indoor case papers", "Platelet count reports"]
+    }
+  }
+]

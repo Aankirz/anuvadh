@@ -3,11 +3,13 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ChevronRight, LoaderCircle, Plus, RotateCw } from 'lucide-react';
 import { AppHeader } from '@/components/app-header';
+import { EnterpriseSwitch } from '@/components/enterprise-switch';
 import { KeyForm } from '@/components/key-form';
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/utils';
+import { isInsurance, useEnterprises } from '@/lib/enterprise';
 import { saveSupportKey, savedSupportKey } from '@/lib/support-key';
 
 // Order statuses move with the clock in the CRM, so the page follows them.
@@ -20,6 +22,7 @@ const SCENARIOS = [
 ];
 const STATUS_TONE = {
   Delivered: 'bg-success', 'Out for delivery': 'bg-info', 'Marked delivered': 'bg-warning',
+  'Partly paid': 'bg-warning', Rejected: 'bg-destructive', 'Query pending': 'bg-info', Paid: 'bg-success',
   approved: 'bg-success', pending_review: 'bg-warning', open: 'bg-info',
 };
 const when = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
@@ -36,19 +39,20 @@ async function crmRequest(path, supportKey, options = {}) {
   return body;
 }
 
-function useCrm(supportKey) {
+function useCrm(supportKey, enterpriseId) {
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
   const load = useCallback(async () => {
-    if (supportKey === null) return;
+    if (supportKey === null || !enterpriseId) return;
     try {
-      setData(await crmRequest('/api/crm', supportKey));
+      setData(await crmRequest('/api/crm?enterprise=' + encodeURIComponent(enterpriseId), supportKey));
       setError(null);
     } catch (problem) {
       setError(problem);
     }
-  }, [supportKey]);
+  }, [supportKey, enterpriseId]);
   useEffect(() => {
+    setData(null);
     void load();
     const timer = setInterval(load, REFRESH_MS);
     return () => clearInterval(timer);
@@ -224,21 +228,30 @@ function NewOrder({ customerId, onCreate }) {
   </div>;
 }
 
-function Account({ account, onCreate }) {
+/** An insurance claim row: billed, paid and the decision. */
+function claimCells(claim) {
+  return [claim.id, claim.item, rupees(claim.amount_inr), rupees(claim.claim.paid_inr), <Status key="s" value={claim.status} />];
+}
+
+function Account({ account, onCreate, enterprise }) {
   const { customer, orders, refunds, tickets, calls = [] } = account;
+  const insurance = isInsurance(enterprise);
   return <article className="flex flex-col gap-5 border-t pt-6">
     <header className="flex flex-wrap items-start justify-between gap-3">
       <div>
         <h2 className="font-semibold">{customer.name} <span className="font-mono text-xs font-normal text-muted-foreground">{customer.id}</span></h2>
         <p className="text-sm text-muted-foreground">{customer.city} · {customer.tier} · {customer.language}</p>
       </div>
-      <NewOrder customerId={customer.id} onCreate={onCreate} />
+      {!insurance && <NewOrder customerId={customer.id} onCreate={onCreate} />}
     </header>
     <Expandable title="Calls, newest first" empty="No calls yet." items={calls.map(call => ({ key: call.code, value: call }))}
       summary={call => <CallSummary call={call} />} detail={call => <CallDetail call={call} />} />
-    <Table title="Orders, newest first" empty="No orders." columns={['font-mono', '', 'text-right font-mono tabular-nums', '', 'text-right text-muted-foreground']}
-      rows={orders.map(order => ({ key: order.id, cells: [order.id, order.item, rupees(order.amount_inr), <Status key="s" value={order.status} />, when.format(new Date(order.status_at))] }))} />
-    <Table title="Refunds" empty="No refunds." columns={['font-mono', 'font-mono', 'text-right font-mono tabular-nums', '']}
+    {insurance
+      ? <Table title="Claims · billed, paid, decision" empty="No claims." columns={['font-mono', '', 'text-right font-mono tabular-nums', 'text-right font-mono tabular-nums', '']}
+        rows={orders.map(claim => ({ key: claim.id, cells: claimCells(claim) }))} />
+      : <Table title="Orders, newest first" empty="No orders." columns={['font-mono', '', 'text-right font-mono tabular-nums', '', 'text-right text-muted-foreground']}
+        rows={orders.map(order => ({ key: order.id, cells: [order.id, order.item, rupees(order.amount_inr), <Status key="s" value={order.status} />, when.format(new Date(order.status_at))] }))} />}
+    <Table title={insurance ? 'Claim reviews' : 'Refunds'} empty={insurance ? 'No claim reviews.' : 'No refunds.'} columns={['font-mono', 'font-mono', 'text-right font-mono tabular-nums', '']}
       rows={refunds.map(refund => ({ key: refund.id, cells: [refund.id, refund.order_id, rupees(refund.amount_inr), <Status key="s" value={refund.status} />] }))} />
     <Expandable title="Tickets" empty="No tickets." items={tickets.map(ticket => ({ key: ticket.id, value: ticket }))}
       summary={ticket => <TicketSummary ticket={ticket} />}
@@ -249,7 +262,9 @@ function Account({ account, onCreate }) {
 export default function CrmPage() {
   const [supportKey, setSupportKey] = useState(null);
   useEffect(() => setSupportKey(savedSupportKey()), []);
-  const { data, error, reload } = useCrm(supportKey);
+  const { enterprises, enterprise, select } = useEnterprises();
+  const { data, error, reload } = useCrm(supportKey, enterprise?.id);
+  const insurance = isInsurance(enterprise);
 
   function useKey(key) {
     saveSupportKey(key);
@@ -262,8 +277,10 @@ export default function CrmPage() {
   }
 
   return <div className="flex min-h-dvh flex-col">
-    <AppHeader section="CRM" />
-    {error?.status === 403 ? <KeyForm title="QuickBite CRM" action="Open the CRM" onSubmit={useKey}
+    <AppHeader section="CRM" enterprise={enterprise}>
+      <EnterpriseSwitch enterprises={enterprises} value={enterprise?.id} onChange={select} />
+    </AppHeader>
+    {error?.status === 403 ? <KeyForm title={`${enterprise?.name ?? 'Company'} CRM`} action="Open the CRM" onSubmit={useKey}
       message={supportKey ? 'That key was not accepted. Try again.' : 'Enter the support access key to see the CRM.'} />
       : error && !data ? <main className="mx-auto flex flex-1 flex-col items-center justify-center gap-3" role="alert">
         <p className="text-sm">{error.message}</p><Button variant="outline" onClick={reload}><RotateCw />Try again</Button></main>
@@ -272,13 +289,14 @@ export default function CrmPage() {
           : <main className="mx-auto flex w-full max-w-[1100px] flex-col gap-6 px-4 py-8 sm:px-6">
             <div className="flex items-end gap-4">
               <div>
-                <p className="text-sm text-muted-foreground">QuickBite CRM sandbox · live order status · updates every 10 seconds</p>
-                <h1 className="mt-1 text-2xl font-semibold tracking-tight sm:text-3xl">Customers, calls, orders and tickets</h1>
-                <p className="mt-2 max-w-2xl text-sm text-muted-foreground">Each call shows here while it is live, with personal details hidden. Open a call or ticket for the full conversation. A new demo order becomes the customer&apos;s latest, so the next call starts from it.</p>
+                <p className="text-sm text-muted-foreground">{enterprise?.name} CRM sandbox · {insurance ? 'policyholders and claims' : 'live order status'} · updates every 10 seconds</p>
+                <h1 className="mt-1 text-2xl font-semibold tracking-tight sm:text-3xl">
+                  {insurance ? 'Policyholders, calls, claims and tickets' : 'Customers, calls, orders and tickets'}</h1>
+                <p className="mt-2 max-w-2xl text-sm text-muted-foreground">Each call shows here while it is live, with personal details hidden. Open a call or ticket for the full conversation.{!insurance && <> A new demo order becomes the customer&apos;s latest, so the next call starts from it.</>}</p>
               </div>
               <Button variant="outline" size="sm" className="ml-auto" onClick={reload}><RotateCw />Refresh</Button>
             </div>
-            {data.customers.map(account => <Account key={account.customer.id} account={account} onCreate={createOrder} />)}
+            {data.customers.map(account => <Account key={account.customer.id} account={account} onCreate={createOrder} enterprise={enterprise} />)}
           </main>}
   </div>;
 }

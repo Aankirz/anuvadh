@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 IST = timezone(timedelta(hours=5, minutes=30))
 PLACED, PREPARING, ON_THE_WAY = "Placed", "Preparing", "Out for delivery"
 DELIVERED, MARKED_DELIVERED = "Delivered", "Marked delivered"
+FILED = "Filed"
 PREPARING_AFTER_MINUTES = 2
 RIDE_MINUTES = 15
 REFUND_REVIEW_MINUTES = 3
@@ -35,8 +36,13 @@ def steps(pairs):
 
 
 def seeded_order(row):
-    """A fixture order: its timeline ends at the fixture's status and time, so it reads the same as before."""
+    """A fixture order: its timeline ends at the fixture's status and time, so it reads the same as before.
+    An insurance claim (it has a `claim` block) goes from filed to its decision and keeps the block."""
     placed = datetime.fromisoformat(row["placed_at"])
+    if "claim" in row:
+        total = int((datetime.fromisoformat(row["status_at"]) - placed).total_seconds() // 60)
+        kept = {key: row[key] for key in ("id", "customer_id", "placed_at", "amount_inr", "item", "claim")}
+        return kept | {"timeline": steps([(FILED, 0), (row["status"], total)])}
     total = int((datetime.fromisoformat(row["status_at"]) - placed).total_seconds() // 60)
     pairs = [(PLACED, 0), (PREPARING, min(PREPARING_AFTER_MINUTES, total))]
     if row["status"] != ON_THE_WAY:
@@ -63,7 +69,7 @@ def order_view(order, at):
         for step in order["timeline"] if placed + timedelta(minutes=step["after_minutes"]) <= at
     ] or [{"status": order["timeline"][0]["status"], "at": order["placed_at"]}]
     return {
-        **{key: order[key] for key in ("id", "customer_id", "placed_at", "amount_inr", "item")},
+        **{key: order[key] for key in ("id", "customer_id", "placed_at", "amount_inr", "item", "claim") if key in order},
         "status": reached[-1]["status"], "status_at": reached[-1]["at"], "timeline": reached,
     }
 
