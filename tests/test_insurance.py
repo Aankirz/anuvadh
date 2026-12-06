@@ -135,6 +135,19 @@ class InsuranceDesk(unittest.TestCase):
         self.say(customer, "नमस्ते")
         self.assertNotEqual(self.view(rep)["lookup"].get("status"), "ready")
 
+    def test_amount_answers_keep_the_bill_topic(self):
+        # In the demo the rep asks what the customer paid; a bare amount must not move the panel off that bill.
+        rep, customer = self.pair("SH-C201")
+        for line, amount_answer in [(SCRIPT[3][0], "सगळं मिळून सोळा हजार रुपये झाले."),
+                                    (SCRIPT[4][0], "चार इंजेक्शनं, एकूण सोळा हजार आठशे रुपये."),
+                                    (SCRIPT[4][0], "हो, अ‍ॅम्ब्युलन्सने आणलं होतं. अडीच हजार दिले."),
+                                    (SCRIPT[5][0], "आतापर्यंत तेरा हजार शंभर रुपये गेले.")]:
+            with self.subTest(answer=amount_answer):
+                self.say(customer, line)
+                topic = self.view(rep)["lookup"]["intent"]
+                self.say(customer, amount_answer)
+                self.assertEqual(self.view(rep)["lookup"]["intent"], topic)
+
     def test_the_closing_thank_you_looks_nothing_up(self):
         rep, customer = self.pair("SH-C201")
         self.say(customer, SCRIPT[8][0])
