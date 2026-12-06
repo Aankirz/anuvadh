@@ -17,6 +17,8 @@ TURN_SECONDS = 3
 RETRY_SECONDS = 1
 FLUSH_SECONDS = 3
 MAX_BEHIND_CHUNKS = 30
+# The project allows a fixed number of Live sessions at once (measured 2026-12-06: 16 caption, 11 translation).
+BUSY_RETRY_SECONDS = 10
 AMOUNT = re.compile(r"\d[\d,]*(?:\.\d+)?")
 SETTING = (
     "You are interpreting a QuickBite food-delivery support call between a customer and a support agent. "
@@ -34,6 +36,11 @@ TURN_PROMPT = """{setting}{orders}
 Translate this {source} line into {target}. Reply with the translation only.
 
 Line: {text}"""
+
+
+def at_capacity(error):
+    """Gemini refused a new Live session because every one the project may open is in use."""
+    return "RESOURCE_EXHAUSTED" in str(error)
 
 
 def voice_target(source, target):
@@ -164,6 +171,7 @@ async def connect_until_done(send, receive, ended, model, target, orders, on_tex
         except Exception as error:
             if ended.is_set():
                 return
-            logger.warning("Voice translation stopped (%s)", type(error).__name__)
-            await on_status("paused")
-            await asyncio.sleep(RETRY_SECONDS)
+            busy = at_capacity(error)
+            logger.warning("Voice translation stopped (%s%s)", type(error).__name__, ", at capacity" if busy else "")
+            await on_status("busy" if busy else "paused")
+            await asyncio.sleep(BUSY_RETRY_SECONDS if busy else RETRY_SECONDS)

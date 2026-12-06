@@ -116,6 +116,7 @@ export function Composer({ call, language, maxChars, placeholder, onSent }) {
 
 const TRANSLATION_NOTE = {
   paused: 'Translation paused, reconnecting…',
+  busy: 'Spoken translation is at capacity. Retrying shortly; translated text still shows.',
   unavailable: 'Spoken translation is not available for this language. Captions are still translated.',
 };
 

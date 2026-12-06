@@ -79,6 +79,17 @@ class LiveCaptions(Call):
         self.assertEqual(state["lookup"]["status"], "ready")
         self.assertIn("QB-1042", {item["data"]["id"] for item in state["lookup"]["evidence"]})
 
+    def test_captions_at_capacity_tell_the_browser_to_wait_longer(self):
+        async def stub(audio, language, rate, on_interim, on_phrase, hints):
+            raise RuntimeError("1011 RESOURCE_EXHAUSTED: Maximum concurrent sessions exceeded.")
+
+        with self.captions(stub), self.client.websocket_connect(f"/api/calls/{self.rep['code']}/audio") as socket:
+            self.start(socket, self.customer)
+            self.assertEqual(socket.receive_json()["type"], "ready")
+            error = socket.receive_json()
+        self.assertEqual((error["type"], error["final"], error["retry_ms"]), ("error", False, 10000))
+        self.assertIn("at capacity", error["message"])
+
     def test_unauthorized_socket_never_starts_captions(self):
         stub = AsyncMock()
         with self.captions(stub), self.client.websocket_connect(f"/api/calls/{self.rep['code']}/audio") as socket:
