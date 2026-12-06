@@ -27,7 +27,8 @@ AMOUNT = re.compile(r"\d[\d,]*(?:\.\d+)?")
 SETTING = (
     "You are interpreting a customer support call (food delivery or health insurance) between a customer and a support agent. "
     "Keep order numbers like QB-1234, claim numbers like CL-1234, rupee amounts and company names exactly as said. "
-    "Use polite, respectful address (for example आप, not तुम)."
+    "Use polite, respectful address (for example आप, not तुम). "
+    "Keep family relations exactly as said: mother stays mother, never wife; father, son, daughter, husband and wife likewise."
 )
 # Measured on 8 clean calls: without this the interpreter kept the order number in 1 of 8, with it in 7 of 8.
 # That also needs the customer's real order numbers (orders_note): without them it mangled 7 of 8 numbers, and a

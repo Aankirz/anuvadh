@@ -138,8 +138,9 @@ def cloud_services(state):
     # Chirp 3 sometimes writes order numbers as words; Gemini transcription writes QB-2048 itself.
     state.tidy = None if speech_model.startswith("gemini") else partial(tidy_caption, model=text_model)
     voice_model = os.getenv("TRANSLATE_MODEL", "gemini-3.5-live-translate-preview")
-    # One male Gemini voice for every translated line; TRANSLATE_VOICE="" keeps a copy of the speaker's own voice.
-    voice = os.getenv("TRANSLATE_VOICE", "Charon") or None
+    # Live Translate's own voice (a copy of the speaker's) by default. TRANSLATE_VOICE=Charon reads its text in one
+    # male voice instead; real calls found that word by word and 1.5-2 s slower, so it is off.
+    voice = os.getenv("TRANSLATE_VOICE") or None
     state.interpret = partial(interpret, model=voice_model, voice=voice) if voice_model else None
     state.translate_turn = partial(translate_turn, model=text_model)
     # Masking of the saved record, measured in bench/results/pii.md: "google" (DLP + Gemini), "dlp" or "regex".
