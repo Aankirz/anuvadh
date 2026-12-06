@@ -44,10 +44,10 @@ TTS_URL = "https://texttospeech.googleapis.com/v1/text:synthesize"
 TTS_SECONDS = 10
 # Read a clause out as soon as it ends (or a sentence), so the listener is never far behind.
 CLAUSE_END = re.compile(r"[.?!।॥,;:،]\s*$")
-MIN_CLAUSE_WORDS = 6
+MIN_CLAUSE_WORDS = 4
 # Words with no end mark are read out once the interpreter has been quiet this long.
 # Live Translate's text comes in bursts with pauses inside a sentence; shorter waits read it out word by word.
-SENTENCE_PAUSE_SECONDS = 1.0
+SENTENCE_PAUSE_SECONDS = 0.6
 TURN_PROMPT = """{setting}{orders}
 Translate this {source} line into {target}. Reply with the translation only.
 
