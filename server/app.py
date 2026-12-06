@@ -21,11 +21,11 @@ from .insights import insights
 from .intents import LANGUAGES
 from .lookup import keyword_search, lookup
 from .sessions import (
-    FirestoreSessions, MemorySessions, append_turn, authorize, complete_lookup, join_session, new_session, now,
-    release_customer,
-    signal_voice, voice_view,
+    FirestoreSessions, MemorySessions, append_turn, attach_translation, authorize, complete_lookup, join_session,
+    languages, listener_language, new_session, now, release_customer, set_language, signal_voice, voice_view,
 )
-from .speech import STREAM_SECONDS, stream_captions, stream_gemini_captions, tidy_caption
+from .speech import stream_captions, stream_gemini_captions, tidy_caption
+from .translate import interpret, translate_turn, voice_target
 from .wrapup import OUTCOMES, draft, finalize, live_checklist
 
 logger = logging.getLogger(__name__)
@@ -39,7 +39,12 @@ LOOKUP_SECONDS = 18
 CODE_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
 CODE_LENGTH = 8
 CODE = re.compile(f"[{CODE_ALPHABET}]{{{CODE_LENGTH}}}")
-TURN_FIELDS = ("id", "speaker", "language", "text", "at")
+TURN_FIELDS = ("id", "speaker", "language", "text", "at", "translation")
+# Google ends a live speech session after about five minutes, so the browser reopens the stream before that.
+STREAM_SECONDS = 270
+MAX_CHUNK_BYTES = 15000
+# Audio held for a translation session that is reconnecting; older audio is dropped rather than interpreted late.
+MAX_QUEUED_CHUNKS = 50
 TokenHeader = Annotated[str | None, Header(alias="Authorization")]
 
 
@@ -57,6 +62,8 @@ def local_services(state):
     state.lookup = partial(lookup, state.evidence, keyword_search)
     state.captions = None
     state.tidy = None
+    state.interpret = None
+    state.translate_turn = None
     state.support_key = None
 
 
@@ -72,7 +79,8 @@ def cloud_services(state):
         instance=env("CLOUD_SQL_INSTANCE"), user=env("CLOUD_SQL_USER"), database=env("CLOUD_SQL_DATABASE"),
         serving_config=env("SEARCH_SERVING_CONFIG"), search_location=os.getenv("SEARCH_LOCATION", "global"),
     )
-    fallback = partial(gemini_fallback, model=os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite"))
+    text_model = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+    fallback = partial(gemini_fallback, model=text_model)
     state.lookup = partial(lookup, state.evidence, fallback)
     # Speech models measured on noisy Indian English, Hindi, Kannada and Telugu test calls:
     # - "long" (global) garbled most phrases ("hay my on D tube bi 4 thousand...").
@@ -83,7 +91,11 @@ def cloud_services(state):
         partial(stream_gemini_captions, model=speech_model) if speech_model.startswith("gemini")
         else partial(stream_captions, project=project, location=os.getenv("SPEECH_LOCATION", "us"), model=speech_model)
     )
-    state.tidy = partial(tidy_caption, model=os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite"))
+    # Chirp 3 sometimes writes order numbers as words; Gemini transcription writes QB-2048 itself.
+    state.tidy = None if speech_model.startswith("gemini") else partial(tidy_caption, model=text_model)
+    voice_model = os.getenv("TRANSLATE_MODEL", "gemini-3.5-live-translate-preview")
+    state.interpret = partial(interpret, model=voice_model) if voice_model else None
+    state.translate_turn = partial(translate_turn, model=text_model)
     state.support_key = env("SUPPORT_DEMO_KEY")
 
 
@@ -171,8 +183,9 @@ def snapshot(session, role):
         "version": session.get("version", 0),
         "expires_at": session["expires_at"],
         "customer_language": session["customer_language"],
+        "languages": languages(session),
         "customer_joined": "customer" in session["tokens"],
-        "turns": [{key: turn[key] for key in TURN_FIELDS} for turn in session["turns"]],
+        "turns": [{key: turn[key] for key in TURN_FIELDS if key in turn} for turn in session["turns"]],
         "voice": voice_view(session, role),
         "closed": closed_view(session),
     }
@@ -252,11 +265,23 @@ async def run_lookup(code, turn_id, request):
     await app.state.sessions.change(code, lambda session: complete_lookup(session, turn_id, result))
 
 
+async def run_translation(code, turn_id, request):
+    """Translate a new turn into the listener's language for their screen."""
+    if request is None or app.state.translate_turn is None:
+        return
+    session = await app.state.sessions.get(code)
+    turn = next((turn for turn in session["turns"] if turn["id"] == turn_id), None) if session else None
+    if turn is None or (target := listener_language(session, turn["speaker"])) == turn["language"]:
+        return
+    result = await app.state.translate_turn(turn["text"], turn["language"], target, session.get("orders", []))
+    await app.state.sessions.change(code, lambda current: attach_translation(current, turn_id, result))
+
+
 @app.post("/api/calls/{code}/turns")
 async def add_turn(code: str, body: Turn, authorization: TokenHeader = None):
     code = validate_code(code)
     turn_id, request = await save_turn(code, bearer(authorization), body)
-    await run_lookup(code, turn_id, request)
+    await asyncio.gather(run_lookup(code, turn_id, request), run_translation(code, turn_id, request))
     return {"id": turn_id}
 
 
@@ -349,49 +374,119 @@ async def voice_signal(code: str, body: VoiceSignal, authorization: TokenHeader 
     return await app.state.sessions.change(code, lambda session: signal_voice(session, token, body.kind, body.sdp))
 
 
-async def live_captions(socket, code):
-    """Caption one side of the voice call: every finished phrase becomes a turn and starts a lookup."""
+async def browser_audio(socket: WebSocket, rate: int):
+    """Microphone chunks from the browser (16-bit mono PCM) until it says stop or the stream is due to roll over."""
+    byte_limit = rate * 2 * STREAM_SECONDS
+    bytes_seen = 0
+    while True:
+        message = await socket.receive()
+        if message["type"] == "websocket.disconnect":
+            raise WebSocketDisconnect()
+        if message.get("text") == "stop":
+            return
+        chunk = message.get("bytes")
+        if not chunk:
+            continue
+        bytes_seen += len(chunk)
+        if len(chunk) > MAX_CHUNK_BYTES or len(chunk) % 2:
+            raise HTTPException(422, "The microphone sent audio in an unexpected format.")
+        if bytes_seen > byte_limit:
+            return
+        yield chunk
+
+
+def fan_out(source, count):
+    """Feed one audio stream to several listeners. Returns the task body that reads it and one iterator per listener."""
+    queues = [asyncio.Queue(MAX_QUEUED_CHUNKS) for _ in range(count)]
+
+    async def pump():
+        try:
+            async for chunk in source:
+                for queue in queues:
+                    if queue.full():
+                        queue.get_nowait()
+                    queue.put_nowait(chunk)
+        finally:
+            for queue in queues:
+                if queue.full():
+                    queue.get_nowait()
+                queue.put_nowait(None)
+
+    async def drain(queue):
+        while (chunk := await queue.get()) is not None:
+            yield chunk
+
+    return pump(), [drain(queue) for queue in queues]
+
+
+async def all_or_nothing(coroutines):
+    """Run together until all finish; if one fails, stop the others and raise its error."""
+    running = [asyncio.create_task(coroutine) for coroutine in coroutines]
+    try:
+        done, _ = await asyncio.wait(running, return_when=asyncio.FIRST_EXCEPTION)
+        for task in done:
+            task.result()
+        await asyncio.gather(*running)
+    finally:
+        for task in running:
+            task.cancel()
+        await asyncio.gather(*running, return_exceptions=True)
+
+
+async def live_audio(socket, code):
+    """One side of the voice call: captions (each finished phrase becomes a turn) and, when the two people speak
+    different languages, the speaker's words interpreted into the listener's language."""
     if app.state.captions is None:
         raise HTTPException(503, "Live captions need Google Cloud mode.")
     start = await asyncio.wait_for(socket.receive_json(), timeout=5)
     token = bearer("Bearer " + str(start.get("token", "")))
-    session = await app.state.sessions.get(code)
-    authorize(session, token)
     language = start.get("language")
     rate = start.get("rate")
     if language not in LANGUAGES or not isinstance(rate, int) or not 8000 <= rate <= 48000:
         raise HTTPException(422, "Choose a supported language and microphone sample rate.")
-    lookups = set()
+    session = await app.state.sessions.change(code, lambda current: set_language(current, token, language))
+    listener = listener_language(session, authorize(session, token))
+    target = voice_target(language, listener) if start.get("translate") and app.state.interpret else None
+    tasks = set()
     latest = await app.state.evidence.order(session["customer_id"])
-    latest_id = latest["id"] if latest else None
+    orders = tuple(dict.fromkeys([*session.get("orders", []), *([latest["id"]] if latest else [])]))
+
+    async def on_interim(text):
+        await socket.send_json({"type": "interim", "text": text})
 
     async def on_phrase(text):
         if app.state.tidy:
-            text = await app.state.tidy(text, language, latest_id)
+            text = await app.state.tidy(text, language, orders[-1] if orders else None)
         turn = SpeechTurn(id=uuid4(), language=language, text=text[:MAX_SPEECH_TURN_CHARS])
         turn_id, request = await save_turn(code, token, turn)
-        task = asyncio.create_task(run_lookup(code, turn_id, request))
-        lookups.add(task)
-        task.add_done_callback(lookups.discard)
+        for job in (run_lookup(code, turn_id, request), run_translation(code, turn_id, request)):
+            task = asyncio.create_task(job)
+            tasks.add(task)
+            task.add_done_callback(tasks.discard)
         await socket.send_json({"type": "saved", "id": turn_id})
 
-    await socket.send_json({"type": "ready", "stream_seconds": STREAM_SECONDS})
+    async def on_status(status):
+        await socket.send_json({"type": "translation", "status": status})
+
+    await socket.send_json({"type": "ready"})
+    if start.get("translate") and listener != language and target is None:
+        await on_status("unavailable")
+    pump, streams = fan_out(browser_audio(socket, rate), 2 if target else 1)
+    jobs = [pump, app.state.captions(streams[0], language, rate, on_interim, on_phrase, hints=orders)]
+    if target:
+        jobs.append(app.state.interpret(streams[1], rate, target, socket.send_bytes, on_status, orders=orders))
     try:
         async with asyncio.timeout(STREAM_SECONDS + 30):
-            captions = app.state.captions
-            if app.state.tidy and latest_id:  # cloud mode: hint the speech model with this customer's order number
-                captions = partial(captions, hints=(latest_id,))
-            await captions(socket, language, rate, on_phrase)
-        await socket.send_json({"type": "rollover"})
+            await all_or_nothing(jobs)
     finally:
-        await asyncio.gather(*lookups, return_exceptions=True)
+        await asyncio.gather(*tasks, return_exceptions=True)
 
 
 @app.websocket("/api/calls/{code}/audio")
 async def audio(socket: WebSocket, code: str):
     await socket.accept()
     try:
-        await live_captions(socket, validate_code(code))
+        await live_audio(socket, validate_code(code))
     except WebSocketDisconnect:
         return
     except Exception as error:
