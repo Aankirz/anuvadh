@@ -17,6 +17,7 @@ VOICE_LANGUAGE = {
     "bn-IN": "bn", "ta-IN": "ta", "ml-IN": "ml", "gu-IN": "gu", "pa-IN": "pa", "ur-IN": "ur",
 }
 TURN_SECONDS = 3
+TURN_ATTEMPTS = 2
 RETRY_SECONDS = 1
 FLUSH_SECONDS = 3
 MAX_BEHIND_CHUNKS = 30
@@ -43,9 +44,10 @@ TTS_URL = "https://texttospeech.googleapis.com/v1/text:synthesize"
 TTS_SECONDS = 10
 # Read a clause out as soon as it ends (or a sentence), so the listener is never far behind.
 CLAUSE_END = re.compile(r"[.?!।॥,;:،]\s*$")
-MIN_CLAUSE_WORDS = 4
+MIN_CLAUSE_WORDS = 6
 # Words with no end mark are read out once the interpreter has been quiet this long.
-SENTENCE_PAUSE_SECONDS = 0.4
+# Live Translate's text comes in bursts with pauses inside a sentence; shorter waits read it out word by word.
+SENTENCE_PAUSE_SECONDS = 1.0
 TURN_PROMPT = """{setting}{orders}
 Translate this {source} line into {target}. Reply with the translation only.
 
@@ -91,18 +93,22 @@ async def translate_turn(text, source, target, orders, model):
 
     prompt = TURN_PROMPT.format(setting=SETTING, orders=orders_note(orders), source=LANGUAGES[source],
                                 target=LANGUAGES[target], text=text)
-    try:
-        async with asyncio.timeout(TURN_SECONDS):
-            response = await genai.Client().aio.models.generate_content(
-                model=model, contents=prompt,
-                config=types.GenerateContentConfig(
-                    temperature=0, max_output_tokens=800, thinking_config=types.ThinkingConfig(thinking_budget=0),
-                ),
-            )
-        translated = checked_translation(text, response.text)
-    except Exception as error:  # the original turn is always shown; a missing translation never blocks it
-        logger.warning("Turn translation failed (%s)", type(error).__name__)
-        translated = None
+    translated = None
+    for attempt in range(TURN_ATTEMPTS):  # a slow or rejected answer gets one more try before "unavailable"
+        try:
+            async with asyncio.timeout(TURN_SECONDS * (attempt + 1)):
+                response = await genai.Client().aio.models.generate_content(
+                    model=model, contents=prompt,
+                    config=types.GenerateContentConfig(
+                        temperature=0, max_output_tokens=800, thinking_config=types.ThinkingConfig(thinking_budget=0),
+                    ),
+                )
+            translated = checked_translation(text, response.text)
+            if translated:
+                break
+            logger.warning("Turn translation rejected (attempt %d)", attempt + 1)
+        except Exception as error:  # the original turn is always shown; a missing translation never blocks it
+            logger.warning("Turn translation failed (%s, attempt %d)", type(error).__name__, attempt + 1)
     return {"language": target, "text": translated, "status": "done" if translated else "failed"}
 
 
@@ -136,8 +142,8 @@ async def access_token():
     return credentials.token
 
 
-async def speak(text, voice, language, on_audio):
-    """Read one clause aloud in a fixed Google voice: 24 kHz 16-bit PCM, the format the browser plays."""
+async def synthesize(text, voice, language):
+    """One clause in a fixed Google voice: 24 kHz 16-bit PCM, the format the browser plays."""
     import httpx
 
     if "http" not in _tts:
@@ -153,11 +159,12 @@ async def speak(text, voice, language, on_audio):
     })
     response.raise_for_status()
     wav = base64.b64decode(response.json()["audioContent"])
-    await on_audio(wav[wav.find(b"data") + 8:] if wav.startswith(b"RIFF") else wav)
+    return wav[wav.find(b"data") + 8:] if wav.startswith(b"RIFF") else wav
 
 
 class FixedVoice:
-    """Collects the interpreter's translated text and reads each finished sentence aloud, in order, in one voice."""
+    """Collects the interpreter's translated text and reads each finished clause aloud, in order, in one voice.
+    Each clause is synthesized as soon as it ends, while the one before it is still playing."""
 
     def __init__(self, voice, language, on_audio):
         self.voice, self.language, self.on_audio = voice, language, on_audio
@@ -176,13 +183,13 @@ class FixedVoice:
 
     def flush(self):
         if self.pending.strip():
-            self.sentences.put_nowait(self.pending.strip())
+            self.sentences.put_nowait(asyncio.create_task(synthesize(self.pending.strip(), self.voice, self.language)))
         self.pending = ""
 
     async def read(self):
-        while (sentence := await self.sentences.get()) is not None:
+        while (clause := await self.sentences.get()) is not None:
             try:
-                await speak(sentence, self.voice, self.language, self.on_audio)
+                await self.on_audio(await clause)
             except Exception as error:  # one lost sentence; the caller still has the captions
                 logger.warning("Reading the translation aloud failed (%s)", type(error).__name__)
 

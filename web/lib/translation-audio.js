@@ -2,8 +2,9 @@
 const TRANSLATION_RATE = 24000;
 // After a gap, start this far ahead so the next chunks (100 ms apart, with network jitter) play without breaks.
 const CUSHION_SECONDS = 0.12;
-// Never fall further behind the speaker than this; older audio is dropped instead.
-const MAX_QUEUED_SECONDS = 2;
+// Never fall further behind the speaker than this; older audio is dropped instead. The fixed male voice
+// arrives one whole clause (3-5 s) at a time, so a 2 s limit used to drop the next clause mid-sentence.
+const MAX_QUEUED_SECONDS = 15;
 
 /**
  * An outgoing call track that carries the speaker's words as interpreted by Gemini.
@@ -41,7 +42,13 @@ export function createTranslationOutput() {
 // sentence twice, first in a language they don't speak.
 export const ORIGINAL_UNDER_TRANSLATION = 0.03;
 // If this much of the other person's speech gets no interpretation (translation busy or down), play the original.
-export const UNTRANSLATED_FALLBACK_MS = 8000;
+// The male voice starts about 5 s after the speaker, so 8 s brought the original back on ordinary calls.
+export const UNTRANSLATED_FALLBACK_MS = 20000;
+// Louder than steady background noise after the browser's noise suppression (speech is roughly 0.05-0.2 RMS).
+export const SPEECH_LEVEL = 0.04;
+
+/** Whether a level (RMS, 0 to 1) is someone talking rather than background noise. */
+export const isSpeech = level => level > SPEECH_LEVEL;
 
 /**
  * How loud the speaker's own voice plays, tick by tick.

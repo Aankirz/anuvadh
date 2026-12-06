@@ -130,7 +130,8 @@ class FakeTranslateSession:
         await asyncio.sleep(3600)
 
 
-def interpreted(messages, voice, speaking_seconds=1.5):
+def interpreted(messages, voice, speaking_seconds=1.5, slow=None):
+    slow = slow or {}
     """Run the production interpreter against a fake session; return (audio played, sentences read aloud)."""
     from google import genai
 
@@ -146,12 +147,13 @@ def interpreted(messages, voice, speaking_seconds=1.5):
     async def on_status(status):
         pass
 
-    async def fake_speak(text, voice_name, language, on_audio):
+    async def fake_synthesize(text, voice_name, language):
         read.append((text, voice_name))
-        await on_audio(b"male:" + text.encode())
+        await asyncio.sleep(slow.get(text, 0))
+        return b"male:" + text.encode()
 
     client = SimpleNamespace(aio=SimpleNamespace(live=SimpleNamespace(connect=lambda **kwargs: FakeTranslateSession(messages))))
-    with patch.object(genai, "Client", lambda: client), patch("server.translate.speak", fake_speak), \
+    with patch.object(genai, "Client", lambda: client), patch("server.translate.synthesize", fake_synthesize), \
             patch("server.translate.FLUSH_SECONDS", 0.3):
         asyncio.run(interpret(audio(), 16000, "en", on_audio, on_status, model="live-translate", voice=voice))
     return played, read
@@ -164,7 +166,7 @@ class OneFixedVoice(unittest.TestCase):
         self.assertNotIn(b"copy", played)
 
     def test_a_sentence_without_an_end_mark_is_read_after_a_pause(self):
-        _, read = interpreted([("I want a refund", None, 0), (" please.", None, 0.8)], "Charon", speaking_seconds=2)
+        _, read = interpreted([("I want a refund", None, 0), (" please.", None, 1.3)], "Charon", speaking_seconds=2.5)
         self.assertEqual([text for text, _ in read], ["I want a refund", "please."])
 
     def test_the_last_words_are_read_when_the_speaker_stops(self):
@@ -176,6 +178,11 @@ class OneFixedVoice(unittest.TestCase):
                                 "Charon")
         self.assertEqual(played, [b"male:My order QB-1042, it never came to me.", b"male:Refund it."])
 
+    def test_a_slow_clause_still_plays_before_the_next_one(self):
+        played, _ = interpreted([("My order never came to me at all. ", None, 0), ("Please refund it now.", None, 0)],
+                                "Charon", slow={"My order never came to me at all.": 0.3})
+        self.assertEqual(played, [b"male:My order never came to me at all.", b"male:Please refund it now."])
+
     def test_a_short_clause_waits_for_more_words(self):
         _, read = interpreted([("Yes, ", None, 0), ("I paid for it online.", None, 0)], "Charon")
         self.assertEqual([text for text, _ in read], ["Yes, I paid for it online."])
@@ -183,3 +190,29 @@ class OneFixedVoice(unittest.TestCase):
     def test_without_a_voice_the_speakers_own_voice_is_played(self):
         played, read = interpreted([("Hello.", b"copy", 0)], None)
         self.assertEqual((played, read), ([b"copy"], []))
+
+
+class TextTranslationRetry(unittest.TestCase):
+    def translated(self, answers):
+        from google import genai
+
+        from server.translate import translate_turn
+
+        replies = iter(answers)
+
+        async def generate_content(**kwargs):
+            answer = next(replies)
+            if isinstance(answer, Exception):
+                raise answer
+            return SimpleNamespace(text=answer)
+
+        client = SimpleNamespace(aio=SimpleNamespace(models=SimpleNamespace(generate_content=generate_content)))
+        with patch.object(genai, "Client", lambda: client):
+            return asyncio.run(translate_turn("Mera order nahi aaya", "hi-IN", "en-IN", [], "flash-lite"))
+
+    def test_a_timeout_is_tried_once_more(self):
+        result = self.translated([TimeoutError(), "My order didn't arrive."])
+        self.assertEqual((result["status"], result["text"]), ("done", "My order didn't arrive."))
+
+    def test_two_failures_show_the_line_as_unavailable(self):
+        self.assertEqual(self.translated([TimeoutError(), TimeoutError()])["status"], "failed")
