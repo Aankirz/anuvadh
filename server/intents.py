@@ -26,7 +26,8 @@ class Policy:
 
 LANGUAGES = {
     "kn-IN": "Kannada", "te-IN": "Telugu", "en-IN": "English", "hi-IN": "Hindi",
-    "mr-IN": "Marathi", "or-IN": "Odia", "raj-IN": "Rajasthani",
+    "mr-IN": "Marathi", "or-IN": "Odia", "raj-IN": "Rajasthani", "bn-IN": "Bengali", "ta-IN": "Tamil",
+    "ml-IN": "Malayalam", "gu-IN": "Gujarati", "pa-IN": "Punjabi", "ur-IN": "Urdu",
 }
 REFUND_INTENTS = {Intent.CHECK_REFUND, Intent.REFUND_STATUS}
 ORDER_ID = re.compile(r"\bQB[- ]?\d{4}\b", re.IGNORECASE)

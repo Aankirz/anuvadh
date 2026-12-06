@@ -9,7 +9,10 @@ from .intents import LANGUAGES, ORDER_ID
 logger = logging.getLogger(__name__)
 
 # Gemini Live Translate language codes. Odia is not supported by Live Translate, so Odia calls get text only.
-VOICE_LANGUAGE = {"en-IN": "en", "hi-IN": "hi", "kn-IN": "kn", "te-IN": "te", "mr-IN": "mr", "raj-IN": "hi"}
+VOICE_LANGUAGE = {
+    "en-IN": "en", "hi-IN": "hi", "kn-IN": "kn", "te-IN": "te", "mr-IN": "mr", "raj-IN": "hi",
+    "bn-IN": "bn", "ta-IN": "ta", "ml-IN": "ml", "gu-IN": "gu", "pa-IN": "pa", "ur-IN": "ur",
+}
 TURN_SECONDS = 3
 RETRY_SECONDS = 1
 FLUSH_SECONDS = 3
