@@ -10,6 +10,9 @@ USD_PER_MILLION_AUDIO_OUT = 12.0
 # ponytail: caption text and Flash Lite turn translations cost well under 1% of the audio, so they are left out.
 TRANSLATED_BYTES_PER_SECOND = 24000 * 2  # Live Translate speaks 16-bit mono PCM at 24 kHz
 MAX_SAMPLES = 200
+# New words only start a voice timing once the translated voice has been quiet this long; otherwise every caption
+# word during ongoing translated speech counted as a new start (0.1 s samples on production, 2026-12-06).
+QUIET_SECONDS = 1.0
 TIMINGS = ("phrase_saved", "voice_start")
 
 
@@ -21,13 +24,15 @@ class Meter:
         self.heard_seconds = self.spoken_seconds = 0.0
         self.samples = {name: [] for name in TIMINGS}
         self.speech_started = self.last_interim = None
+        self.last_voice = float("-inf")
 
     def audio_in(self, chunk):
         self.heard_seconds += len(chunk) / (self.rate * 2)
 
     def interim(self):
         now = self.clock()
-        self.speech_started = self.speech_started or now
+        if self.speech_started is None and now - self.last_voice >= QUIET_SECONDS:
+            self.speech_started = now
         self.last_interim = now
 
     def phrase(self):
@@ -39,6 +44,7 @@ class Meter:
     def audio_out(self, chunk):
         """Translated speech arrived: the first chunk after new words measures how far the voice lags them."""
         self.spoken_seconds += len(chunk) / TRANSLATED_BYTES_PER_SECOND
+        self.last_voice = self.clock()
         if self.speech_started is not None:
             self.samples["voice_start"].append(round(self.clock() - self.speech_started, 2))
             self.speech_started = None
@@ -81,12 +87,14 @@ def performance(calls):
     """Typical and slowest timings over every phrase, and the estimated Gemini cost per call and per minute."""
     measured = [call["usage"] for call in calls if call.get("usage")]
     costs = [cost_usd(usage) for usage in measured]
-    minutes = sum(call["duration_seconds"] or 0 for call in calls if call.get("usage")) / 60
+    timed = [call for call in calls if call.get("usage") and call.get("duration_seconds")]
+    minutes = sum(call["duration_seconds"] for call in timed) / 60
+    timed_cost = sum(cost_usd(call["usage"]) for call in timed)
     return {
         **{name: spread([value for usage in measured for value in usage.get(name, [])]) for name in TIMINGS},
         "cost": {
             "calls": len(costs),
             "per_call_usd": round(sum(costs) / len(costs), 4) if costs else None,
-            "per_minute_usd": round(sum(costs) / minutes, 4) if costs and minutes else None,
+            "per_minute_usd": round(timed_cost / minutes, 4) if minutes else None,
         },
     }
