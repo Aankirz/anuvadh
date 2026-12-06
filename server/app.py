@@ -27,7 +27,7 @@ from .sessions import (
     languages, listener_language, new_session, now, release_customer, set_language, signal_voice, voice_view,
 )
 from .speech import stream_captions, stream_gemini_captions, tidy_caption
-from .translate import interpret, translate_turn, voice_target
+from .translate import BUSY_RETRY_SECONDS, at_capacity, interpret, translate_turn, voice_target
 from .wrapup import OUTCOMES, draft, finalize, live_checklist
 
 logger = logging.getLogger(__name__)
@@ -47,6 +47,7 @@ STREAM_SECONDS = 270
 MAX_CHUNK_BYTES = 15000
 # Audio held for a translation session that is reconnecting; older audio is dropped rather than interpreted late.
 MAX_QUEUED_CHUNKS = 50
+BUSY_MESSAGE = "Live captions are at capacity right now. Retrying in 10 seconds; you can type meanwhile."
 TokenHeader = Annotated[str | None, Header(alias="Authorization")]
 
 
@@ -551,14 +552,17 @@ async def audio(socket: WebSocket, code: str):
     except WebSocketDisconnect:
         return
     except Exception as error:
-        logger.warning("Live captions failed (%s)", type(error).__name__)
+        busy = at_capacity(error)
+        logger.warning("Live captions failed (%s%s)", type(error).__name__, ", at capacity" if busy else "")
         try:
             await socket.send_json({
                 "type": "error",
                 # An HTTP error (call ended, turn limit) will not fix itself, so the browser stops retrying.
                 "final": isinstance(error, HTTPException),
                 "message": error.detail if isinstance(error, HTTPException)
-                else "Live captions stopped. They will reconnect automatically.",
+                else BUSY_MESSAGE if busy else "Live captions stopped. They will reconnect automatically.",
+                # Retrying at once only adds load while every session is in use.
+                **({"retry_ms": BUSY_RETRY_SECONDS * 1000} if busy else {}),
             })
         except (RuntimeError, WebSocketDisconnect):
             return

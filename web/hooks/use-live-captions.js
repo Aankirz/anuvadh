@@ -69,12 +69,13 @@ export function useLiveCaptions(call, stream, language, enabled, onSaved, transl
           setTranslationStatus(data.status);
         } else if (data.type === 'error') {
           current.final = data.final;
+          current.retryMs = data.retry_ms;
           setError(data.message);
         }
       };
       current.onclose = () => {
         if (stopped || current.final || current !== socket) return;
-        retry = setTimeout(open, RECONNECT_MS);
+        retry = setTimeout(open, current.retryMs || RECONNECT_MS);
       };
     }
 
