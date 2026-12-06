@@ -49,8 +49,10 @@ class SampleEvidence:
         pass
 
 
-class GoogleEvidence:
-    def __init__(self, *, instance, user, database, serving_config, search_location):
+class VertexPolicies:
+    """Policy passages from Vertex AI Search."""
+
+    def __init__(self, *, serving_config, search_location):
         from google.cloud import discoveryengine_v1
 
         self.engine = discoveryengine_v1
@@ -59,6 +61,30 @@ class GoogleEvidence:
         }
         self.search = self.engine.SearchServiceAsyncClient(client_options=options)
         self.serving_config = serving_config
+
+    async def policies(self, query):
+        request = self.engine.SearchRequest(
+            serving_config=self.serving_config, query=query, page_size=3,
+        )
+        response = await self.search.search(request=request, retry=None, timeout=6)
+        policies = []
+        async for item in response:
+            row = dict(item.document.struct_data)
+            if all(row.get(key) for key in POLICY_FIELDS[1:]):
+                policies.append(policy_fields({**row, "id": item.document.id}))
+            if len(policies) == 3:
+                break
+        return policies
+
+    async def close(self):
+        pass
+
+
+class GoogleEvidence(VertexPolicies):
+    """Customers and orders from Cloud SQL; policies from Vertex AI Search."""
+
+    def __init__(self, *, instance, user, database, serving_config, search_location):
+        super().__init__(serving_config=serving_config, search_location=search_location)
         self.database = {"instance_connection_string": instance, "user": user, "db": database}
         self.connector = None
         self.lock = asyncio.Lock()
@@ -98,20 +124,6 @@ class GoogleEvidence:
             for key in ("placed_at", "status_at"):
                 order[key] = order[key].isoformat()
         return order
-
-    async def policies(self, query):
-        request = self.engine.SearchRequest(
-            serving_config=self.serving_config, query=query, page_size=3,
-        )
-        response = await self.search.search(request=request, retry=None, timeout=6)
-        policies = []
-        async for item in response:
-            row = dict(item.document.struct_data)
-            if all(row.get(key) for key in POLICY_FIELDS[1:]):
-                policies.append(policy_fields({**row, "id": item.document.id}))
-            if len(policies) == 3:
-                break
-        return policies
 
     async def close(self):
         if self.connector is not None:

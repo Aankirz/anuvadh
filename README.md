@@ -345,6 +345,49 @@ gcloud run deploy anuvadh --project=PROJECT_ID --region=REGION --image=REGION-do
 
 5. Open the Cloud Run **Service URL** and check `/api/config`. It should report cloud mode and return the fictional customer list. Open `/support/` on the laptop and use the join link on the phone. The service URL is accessible to browsers. Starting a rep call requires the support key, and an active call uses distinct rep and customer session credentials.
 
+## QuickBite CRM and order sandbox
+
+`crm/` is a small stand-in for QuickBite’s CRM and order system, a separate FastAPI app. When Anuvadh is given its URL, customers and orders come from it instead of Cloud SQL (policies still come from Vertex AI Search), and actions taken on the call create real records in it:
+
+- **Live orders.** Each order has a placed time and a status timeline (Placed → Preparing → Out for delivery → Delivered, or Marked delivered, or stuck on the road). Its status is worked out from the clock on every read, so an order changes during a demo call. Agent assist shows the status as of the latest lookup.
+- **Refunds.** Confirming **Initiate refund** also creates a CRM refund. It starts as `pending_review` and is `approved` three minutes later.
+- **Tickets.** Confirming **Escalate** creates a supervisor ticket, and saving the wrap-up creates the call’s ticket. The CRM id shows next to the record in Agent assist and on the wrap-up ticket.
+- **CRM down.** The action or wrap-up is still saved in the call, marked `crm_status: "failed"` (shown as **Not sent to CRM**). Only the error type is logged.
+
+The fixture customers and orders in `data/` are loaded on start-up with the same ids (`QB-C101`, `QB-1042`, …), so the scenarios below work unchanged. Every request needs `Authorization: Bearer CRM_API_KEY`.
+
+| Endpoint | What it does |
+| --- | --- |
+| `GET /customers`, `GET /customers/{id}` | Customer list and profile. |
+| `GET /customers/{id}/orders` | The customer’s orders, newest first, with live `status`, `status_at` and the `timeline` so far. |
+| `GET /orders/{id}` | One order. |
+| `POST /refunds` | `order_id`, `amount_inr`, `reason`, `call_code` → refund with `id` (`RFD-…`) and `status`. |
+| `POST /tickets` | `customer_id`, `team`, `priority`, `sla_hours`, `title`, `orders`, `summary`, `call_code` → ticket with `id` (`TCK-…`). |
+| `GET /tickets?call_code=` | Tickets raised from one call. |
+| `GET /customers/{id}/history` | The customer’s `refunds` and `tickets`. |
+| `POST /sandbox/orders` | `customer_id`, `scenario` (`new_order`, `on_the_way`, `delivered_missing`, `late`), optional `item` and `amount_inr` → a fresh live order that becomes the customer’s latest. |
+
+Run both locally (two terminals, from the repo root):
+
+```bash
+CRM_API_KEY=dev-crm-key .venv/bin/python -m uvicorn crm.main:app --host 127.0.0.1 --port 8100
+CRM_URL=http://127.0.0.1:8100 CRM_API_KEY=dev-crm-key ANUVADH_MODE=local .venv/bin/python -m uvicorn server.app:app --host 127.0.0.1 --port 8000
+```
+
+Start a demo from a known state, then open a call for that customer:
+
+```bash
+curl -s -X POST http://127.0.0.1:8100/sandbox/orders -H 'Authorization: Bearer dev-crm-key' \
+  -H 'Content-Type: application/json' -d '{"customer_id": "QB-C105", "scenario": "on_the_way"}'
+```
+
+| Variable | Where | Value |
+| --- | --- | --- |
+| `CRM_URL` | Anuvadh | The CRM base URL, no trailing slash. Unset keeps Cloud SQL (cloud) or the JSON fixtures (local). |
+| `CRM_API_KEY` | Both | The shared bearer key. Production reads it from Secret Manager secret `anuvadh-crm-key`. The CRM refuses to start without it. |
+| `ANUVADH_MODE`, `GOOGLE_CLOUD_PROJECT` | CRM | `cloud` and the project ID store rows in Firestore collections `crm_customers`, `crm_orders`, `crm_refunds`, `crm_tickets`. Otherwise rows live in memory. |
+| `APP_MODULE` | CRM container | `crm.main:app`. The CRM runs from the same image as Anuvadh. |
+
 ## Test the app end to end
 
 ### Automated backend checks

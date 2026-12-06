@@ -15,7 +15,8 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from .evidence import GoogleEvidence, SampleEvidence
+from .crm import PENDING, CrmEvidence, attach, file_case_action, file_ticket
+from .evidence import GoogleEvidence, SampleEvidence, VertexPolicies
 from .guidance import advise, record_case_action
 from .insights import insights
 from .intents import LANGUAGES
@@ -56,11 +57,23 @@ def env(name):
     return value
 
 
+def use_evidence(state, evidence, fallback):
+    """Where lookups read customers, orders and policies. A CRM source also receives refunds and tickets."""
+    state.evidence = evidence
+    state.crm = evidence if isinstance(evidence, CrmEvidence) else None
+    state.lookup = partial(lookup, evidence, fallback)
+
+
+def crm_evidence(policies):
+    """The QuickBite CRM sandbox when CRM_URL is set, else None."""
+    url = os.getenv("CRM_URL")
+    return CrmEvidence(url, env("CRM_API_KEY"), policies) if url else None
+
+
 def local_services(state):
     state.mode = "local"
     state.sessions = MemorySessions()
-    state.evidence = SampleEvidence()
-    state.lookup = partial(lookup, state.evidence, keyword_search)
+    use_evidence(state, crm_evidence(SampleEvidence()) or SampleEvidence(), keyword_search)
     state.captions = None
     state.tidy = None
     state.interpret = None
@@ -77,13 +90,12 @@ def cloud_services(state):
     os.environ.setdefault("GOOGLE_CLOUD_LOCATION", "global")
     state.mode = "cloud"
     state.sessions = FirestoreSessions(project)
-    state.evidence = GoogleEvidence(
-        instance=env("CLOUD_SQL_INSTANCE"), user=env("CLOUD_SQL_USER"), database=env("CLOUD_SQL_DATABASE"),
-        serving_config=env("SEARCH_SERVING_CONFIG"), search_location=os.getenv("SEARCH_LOCATION", "global"),
+    search = {"serving_config": env("SEARCH_SERVING_CONFIG"), "search_location": os.getenv("SEARCH_LOCATION", "global")}
+    evidence = crm_evidence(VertexPolicies(**search)) if os.getenv("CRM_URL") else GoogleEvidence(
+        instance=env("CLOUD_SQL_INSTANCE"), user=env("CLOUD_SQL_USER"), database=env("CLOUD_SQL_DATABASE"), **search,
     )
     text_model = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
-    fallback = partial(gemini_fallback, model=text_model)
-    state.lookup = partial(lookup, state.evidence, fallback)
+    use_evidence(state, evidence, partial(gemini_fallback, model=text_model))
     # Speech models measured on noisy Indian English, Hindi, Kannada and Telugu test calls:
     # - "long" (global) garbled most phrases ("hay my on D tube bi 4 thousand...").
     # - "chirp_3" (us) got them right, but its first preview came about 6 s into a sentence.
@@ -303,13 +315,29 @@ async def add_case_action(code: str, body: CaseAction, authorization: TokenHeade
     code = validate_code(code)
     token = bearer(authorization)
     created_at = now().isoformat()
+    crm = app.state.crm
 
     def apply(session):
         if authorize(session, token) != "rep":
             raise HTTPException(403, "Only support can record a demo action.")
-        return record_case_action(session, code, body, created_at)
+        known = {record["id"] for record in session.get("case_actions", [])}
+        record = record_case_action(session, code, body, created_at)
+        is_new = record["id"] not in known
+        if crm and is_new:
+            record["crm_status"] = PENDING
+        return dict(record), session["customer_id"], is_new
 
-    return await app.state.sessions.change(code, apply)
+    record, customer_id, is_new = await app.state.sessions.change(code, apply)
+    if not (crm and is_new):
+        return record
+    # Filed after the action is saved, outside the transaction, so a slow or failed CRM cannot lose it.
+    fields = await file_case_action(crm, code, customer_id, record)
+
+    def saved(session):
+        stored = next((item for item in (session or {}).get("case_actions", []) if item["id"] == record["id"]), None)
+        return dict(attach(stored, fields) or {**record, **fields})
+
+    return await app.state.sessions.change(code, saved)
 
 
 def require_rep(session, token):
@@ -348,13 +376,22 @@ async def save_wrapup(code: str, body: WrapUp, authorization: TokenHeader = None
         require_rep(session, token)
         if session.get("pending_lookup") and not session.get("wrapup"):
             raise HTTPException(409, "Agent assist is still checking the last turn. Save again in a moment.")
-        return finalize(session, code, customer, ended_at, body.outcome, body.notes)
+        first = not session.get("wrapup")
+        finalize(session, code, customer, ended_at, body.outcome, body.notes)
+        ticket = session["wrapup"].get("ticket")
+        if first and ticket and app.state.crm:
+            session["wrapup"]["ticket"] = {**ticket, "crm_status": PENDING}
+        return session["wrapup"], first
 
-    record = await app.state.sessions.change(code, apply)
+    record, first = await app.state.sessions.change(code, apply)
     if "masked_by" not in record:
         # Only what is kept after the call is masked; the live call's own turns stay as spoken until it expires.
         record = await masked_record(record, app.state.mask)
         await app.state.sessions.change(code, partial(keep_wrapup, record=record))
+    # Only the request that saved the wrap-up files its ticket (already masked), outside the transaction.
+    if first and (record.get("ticket") or {}).get("crm_status") == PENDING:
+        fields = await file_ticket(app.state.crm, code, session["customer_id"], record["ticket"])
+        record = await app.state.sessions.change(code, lambda current: attach_ticket(current, record, fields))
     await app.state.sessions.save_history(record)
     return {**record, "saved": True, "outcomes": OUTCOMES}
 
@@ -366,6 +403,14 @@ def require_support_key(support_key, message):
     expected = app.state.support_key
     if expected is not None and not secrets.compare_digest((support_key or "").encode(), expected.encode()):
         raise HTTPException(403, "The support access key is incorrect." if support_key else message)
+
+
+def attach_ticket(session, record, fields):
+    """The saved wrap-up with the CRM ticket result on its ticket."""
+    if not session:
+        return {**record, "ticket": {**record["ticket"], **fields}}
+    attach(session["wrapup"]["ticket"], fields)
+    return session["wrapup"]
 
 
 @app.get("/api/customers")
