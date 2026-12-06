@@ -10,7 +10,7 @@ import { cn } from '@/lib/utils';
 import { request } from '@/lib/api';
 import { useCallSession } from '@/hooks/use-call-session';
 import { CallStatus, LanguageSelect, isOnCall } from './call-controls';
-import { Composer, Transcript } from './conversation';
+import { Composer, TranslationBar, Transcript } from './conversation';
 import { LoadingScreen, ServerError } from './screen-states';
 
 const RECENT_TURNS = 6;
@@ -122,6 +122,7 @@ function OnCall({ session }) {
         <LanguageSelect id="customer-language" value={language} onChange={setLanguage} languages={config.languages}
           disabled={voice.stage === 'active'} />
       </div>
+      <TranslationBar session={session} className="justify-center" />
     </div>
     {(voice.error || captions.error || desk.connection) && <p role="alert" className="mt-4 text-center text-sm text-warning">
       {voice.error || captions.error || desk.connection}

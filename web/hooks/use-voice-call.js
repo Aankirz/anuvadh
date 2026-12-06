@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { request } from '@/lib/api';
+import { createTranslationOutput } from '@/lib/translation-audio';
 
 // Public STUN only: calls between networks that block direct connections would also need a TURN server.
 const ICE_SERVERS = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }];
 const ICE_GATHER_MS = 2500;
+// Under the interpreter the speaker's own voice stays audible, like a live interpreter at a meeting.
+const ORIGINAL_UNDER_TRANSLATION = 0.15;
 
 function gatheredDescription(connection) {
   return new Promise(resolve => {
@@ -38,14 +41,18 @@ function micProblem(problem) {
  * @param {{ code: string, token: string } | null} call
  * @param {'rep' | 'customer'} role
  * @param {{ state: string, attempt: number, offer?: string, answer?: string, ended_by?: string } | undefined} voice
+ * @param {boolean} translating the two people speak different languages, so each side also sends its interpreted voice
  */
 class CancelledSetup extends Error {}
 
-export function useVoiceCall(call, role, voice) {
+export function useVoiceCall(call, role, voice, translating) {
   const session = useRef(null);
   // Bumped on every close, so a setup still waiting for the microphone knows it was cancelled.
   const generation = useRef(0);
   const audio = useRef(null);
+  const translationAudio = useRef(null);
+  const [hearTranslation, setHearTranslation] = useState(true);
+  const [translation, setTranslation] = useState(null);
   const [stage, setStage] = useState('idle');
   const [stream, setStream] = useState(null);
   const [remoteStream, setRemoteStream] = useState(null);
@@ -58,6 +65,9 @@ export function useVoiceCall(call, role, voice) {
     generation.current += 1;
     current?.connection.close();
     current?.stream.getTracks().forEach(track => track.stop());
+    current?.translation.close();
+    if (translationAudio.current) translationAudio.current.srcObject = null;
+    setTranslation(null);
     setStream(null);
     setRemoteStream(null);
     setMuted(false);
@@ -74,12 +84,23 @@ export function useVoiceCall(call, role, voice) {
       throw new CancelledSetup();
     }
     const connection = new RTCPeerConnection({ iceServers: ICE_SERVERS });
-    session.current = { connection, stream: microphone, attempt };
+    const translation = createTranslationOutput();
+    session.current = { connection, stream: microphone, attempt, translation };
+    // Track 1 is the speaker's own voice, track 2 their voice interpreted by Gemini. Both sides add them in this order.
     microphone.getTracks().forEach(track => connection.addTrack(track, microphone));
+    translation.stream.getTracks().forEach(track => connection.addTrack(track, translation.stream));
     connection.ontrack = event => {
-      if (audio.current) audio.current.srcObject = event.streams[0];
-      setRemoteStream(event.streams[0]);
+      const [stream] = event.streams.length ? event.streams : [new MediaStream([event.track])];
+      if (connection.getTransceivers().indexOf(event.transceiver) === 1) {
+        translationAudio.current ??= new Audio();
+        translationAudio.current.srcObject = stream;
+        void translationAudio.current.play().catch(() => {});
+        return;
+      }
+      if (audio.current) audio.current.srcObject = stream;
+      setRemoteStream(stream);
     };
+    setTranslation(translation);
     connection.onconnectionstatechange = () => {
       if (session.current?.connection !== connection) return;
       if (connection.connectionState === 'connected') setStage('active');
@@ -145,6 +166,12 @@ export function useVoiceCall(call, role, voice) {
     }
   }, [voice, role, close, hangUp]);
 
+  useEffect(() => {
+    const interpreted = translating && hearTranslation;
+    if (audio.current) audio.current.volume = interpreted ? ORIGINAL_UNDER_TRANSLATION : 1;
+    if (translationAudio.current) translationAudio.current.muted = !interpreted;
+  }, [translating, hearTranslation, remoteStream, translation]);
+
   function toggleMute() {
     const next = !muted;
     session.current?.stream.getAudioTracks().forEach(track => { track.enabled = !next; });
@@ -152,5 +179,8 @@ export function useVoiceCall(call, role, voice) {
   }
 
   const incoming = role === 'customer' && voice?.state === 'ringing' && !session.current;
-  return { stage, incoming, stream, remoteStream, muted, error, audio, start, answer, hangUp, toggleMute };
+  return {
+    stage, incoming, stream, remoteStream, muted, error, audio, start, answer, hangUp, toggleMute,
+    translation, hearTranslation, setHearTranslation,
+  };
 }

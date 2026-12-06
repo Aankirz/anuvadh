@@ -12,10 +12,13 @@ const MAX_BUFFERED_BYTES = 256000;
  * @param {string} language
  * @param {boolean} enabled
  * @param {() => void} onSaved
+ * @param {{ play: (buffer: ArrayBuffer) => void } | null} translation where the server's interpreted audio is played
+ * @param {string} listenerLanguage the other person's language; a change restarts the stream with the new target
  */
-export function useLiveCaptions(call, stream, language, enabled, onSaved) {
+export function useLiveCaptions(call, stream, language, enabled, onSaved, translation, listenerLanguage) {
   const [preview, setPreview] = useState('');
   const [error, setError] = useState('');
+  const [translationStatus, setTranslationStatus] = useState(null);
 
   useEffect(() => {
     if (!call || !stream || !enabled) return;
@@ -39,9 +42,16 @@ export function useLiveCaptions(call, stream, language, enabled, onSaved) {
       const url = new URL('/api/calls/' + call.code + '/audio', process.env.NEXT_PUBLIC_API_ORIGIN || location.href);
       url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
       socket = new WebSocket(url);
+      socket.binaryType = 'arraybuffer';
       const current = socket;
-      current.onopen = () => current.send(JSON.stringify({ token: call.token, language, rate: context.sampleRate }));
+      current.onopen = () => current.send(JSON.stringify({
+        token: call.token, language, rate: context.sampleRate, translate: Boolean(translation),
+      }));
       current.onmessage = event => {
+        if (event.data instanceof ArrayBuffer) {
+          translation?.play(event.data);
+          return;
+        }
         const data = JSON.parse(event.data);
         if (data.type === 'ready') {
           current.ready = true;
@@ -51,6 +61,8 @@ export function useLiveCaptions(call, stream, language, enabled, onSaved) {
         } else if (data.type === 'saved') {
           setPreview('');
           onSaved();
+        } else if (data.type === 'translation') {
+          setTranslationStatus(data.status);
         } else if (data.type === 'error') {
           current.final = data.final;
           setError(data.message);
@@ -70,8 +82,9 @@ export function useLiveCaptions(call, stream, language, enabled, onSaved) {
       socket?.close();
       void context.close().catch(() => {});
       setPreview('');
+      setTranslationStatus(null);
     };
-  }, [call, stream, language, enabled, onSaved]);
+  }, [call, stream, language, enabled, onSaved, translation, listenerLanguage]);
 
-  return { preview, error };
+  return { preview, error, translationStatus };
 }

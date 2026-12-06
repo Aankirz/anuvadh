@@ -14,7 +14,7 @@ import { forgetSupportKey, saveSupportKey, savedSupportKey } from '@/lib/support
 import { useCallSession } from '@/hooks/use-call-session';
 import { AgentPanel } from './agent-panel';
 import { CallButtons, CallStatus, LanguageSelect, isOnCall } from './call-controls';
-import { Composer, Transcript } from './conversation';
+import { Composer, TranslationBar, Transcript } from './conversation';
 import { LoadingScreen, ServerError } from './screen-states';
 import { WrapUp } from './wrap-up';
 
@@ -225,6 +225,7 @@ function CallBar({ session, wrapping, onWrapUp }) {
       {state?.customer_joined && !isOnCall(voice) && !state?.closed && <LetCustomerRejoin call={call} onDone={desk.refresh} />}
       <LeaveButton unsaved={state?.turns.length > 0} onLeave={() => leave()} />
     </div>
+    <TranslationBar session={session} className="basis-full" />
     {(voice.error || captions.error || desk.connection) && <p role="alert" className="basis-full text-sm text-warning">
       {voice.error || captions.error || desk.connection}
     </p>}
