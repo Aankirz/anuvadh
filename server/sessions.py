@@ -12,7 +12,7 @@ from .intents import Intent
 CORRECTION = re.compile(r"\b(?:i meant|i mean|meant to say|wrong order|not that one|sorry,? (?:it's|it is))\b")
 
 SESSION_SECONDS = 30 * 60
-MAX_TURNS = 50
+MAX_TURNS = 200
 
 
 def now():
