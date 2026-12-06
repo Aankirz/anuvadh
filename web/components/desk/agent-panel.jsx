@@ -289,6 +289,30 @@ function Checklist({ items }) {
   </section>;
 }
 
+const languageName = new Intl.DisplayNames(['en'], { type: 'language' });
+const initials = name => name.split(/\s+/).filter(Boolean).slice(0, 2).map(word => word[0]).join('').toUpperCase();
+
+/** Who is on the line, at a glance: name, ID, place, language and plan. */
+function CustomerCard({ customer }) {
+  if (!customer) return null;
+  const language = customer.language && languageName.of(customer.language.split('-')[0]);
+  return <section aria-label="Customer" className="flex items-start gap-3 rounded-xl border bg-background px-4 py-3.5 shadow-xs">
+    <span aria-hidden="true" className="grid size-10 shrink-0 place-items-center rounded-full bg-primary/10 text-sm font-semibold text-primary">
+      {initials(customer.name)}
+    </span>
+    <div className="flex min-w-0 flex-1 flex-col gap-1">
+      <div className="flex min-w-0 items-baseline justify-between gap-3">
+        <p className="truncate font-medium leading-tight">{customer.name}</p>
+        <span className="shrink-0 font-mono text-xs text-muted-foreground">{customer.id}</span>
+      </div>
+      <p className="truncate text-sm text-muted-foreground">
+        {[customer.city, language && `speaks ${language}`].filter(Boolean).join(' · ')}
+      </p>
+      {customer.tier && <span className="mt-1 w-fit rounded-full bg-muted px-2.5 py-0.5 text-xs font-medium">{customer.tier}</span>}
+    </div>
+  </section>;
+}
+
 /** The agent beside the call: its state, the next step, case actions and the facts behind them. */
 export function AgentPanel({ call, mode, state, onCall, streams, onRecorded, className, enterprise }) {
   const lookup = state?.lookup;
@@ -300,6 +324,7 @@ export function AgentPanel({ call, mode, state, onCall, streams, onRecorded, cla
   return <aside aria-label="Agent assist" className={cn('flex min-h-0 flex-col bg-surface', className)}>
     <AgentHeader state={orbState} mode={mode} streams={streams} />
     <div className="flex min-h-0 flex-1 flex-col gap-7 overflow-y-auto overscroll-contain p-5">
+      <CustomerCard customer={call?.customer} />
       <AgentActivity working={orbState === 'thinking'} evidence={ready ? lookup.evidence : null} />
       {orbState === 'thinking' && !ready && <Thinking />}
       {note && <p className="text-sm text-muted-foreground">{note}</p>}
