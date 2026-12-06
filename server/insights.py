@@ -20,8 +20,9 @@ def average(values):
     return round(sum(values) / len(values)) if values else None
 
 
-def insights(calls):
-    """Aggregate saved call records (newest first). Empty input gives zeroed totals, not an error."""
+def insights(calls, outcomes_labels=OUTCOMES):
+    """Aggregate saved call records (newest first). Empty input gives zeroed totals, not an error.
+    Outcome labels can be a company's own words (a claim review instead of a refund)."""
     talked = [call for call in calls if call["outcome"] != "no_conversation"]
     total = len(talked)
     outcomes = Counter(call["outcome"] for call in talked)
@@ -42,7 +43,7 @@ def insights(calls):
             "overridden_share": share(sum(call.get("overridden", False) for call in talked), total),
             "open_tickets": sum(1 for call in talked if call.get("ticket")),
         },
-        "outcomes": [{"key": key, "label": OUTCOMES[key], "count": outcomes[key], "share": share(outcomes[key], total)}
+        "outcomes": [{"key": key, "label": outcomes_labels[key], "count": outcomes[key], "share": share(outcomes[key], total)}
                      for key in OUTCOMES if key != "no_conversation"],
         "intents": ranked(Counter(call["intent_label"] for call in talked), total),
         "unresolved_reasons": ranked(Counter(call["reason"] for call in unresolved if call["reason"]), len(unresolved)),

@@ -8,6 +8,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { cn } from '@/lib/utils';
 import { request } from '@/lib/api';
+import { findEnterprise } from '@/lib/enterprise';
 import { useCallSession } from '@/hooks/use-call-session';
 import { CallStatus, LanguageSelect, isOnCall } from './call-controls';
 import { Composer, TranslationBar, Transcript } from './conversation';
@@ -37,7 +38,7 @@ function JoinCall({ config, onEnter, ended }) {
     <form onSubmit={submit} className="flex flex-col gap-6">
       <div className="flex flex-col gap-2">
         <h1 className="text-3xl font-semibold tracking-tight">Join your support call</h1>
-        <p className="text-muted-foreground">Enter the code QuickBite Support gave you.</p>
+        <p className="text-muted-foreground">Enter the code our support team gave you.</p>
       </div>
       <div className="flex flex-col gap-2">
         <Label htmlFor="code">Call code</Label>
@@ -93,29 +94,29 @@ function Avatar({ voice }) {
   </div>;
 }
 
-function CallEnded({ closed, onDone }) {
+function CallEnded({ closed, brand, onDone }) {
   const ticket = closed.ticket;
   return <main className="mx-auto flex w-full max-w-sm flex-1 flex-col justify-center gap-6 px-4 py-12" role="status">
     <div className="flex flex-col gap-2">
       <h1 className="text-3xl font-semibold tracking-tight">Your call has ended</h1>
       <p className="text-pretty text-muted-foreground">{ticket
         ? <>The {ticket.team} team will reply within {ticket.sla_hours} hours. Your reference is <span className="font-mono text-foreground">{ticket.id}</span>.</>
-        : 'Thanks for calling QuickBite Support.'}</p>
+        : `Thanks for calling ${`${brand} Support`.trim()}.`}</p>
     </div>
     <Button size="lg" variant="outline" onClick={onDone}>Done</Button>
   </main>;
 }
 
-function OnCall({ session }) {
+function OnCall({ session, brand }) {
   const { config, desk, voice, captions, language, setLanguage, leave } = session;
-  if (desk.state?.closed) return <CallEnded closed={desk.state.closed} onDone={() => leave()} />;
+  if (desk.state?.closed) return <CallEnded closed={desk.state.closed} brand={brand} onDone={() => leave()} />;
   const turns = desk.state?.turns.slice(-RECENT_TURNS);
   return <main className="mx-auto flex w-full max-w-md min-h-0 flex-1 flex-col px-4 pb-6 pt-10">
     <div className="flex flex-col items-center gap-4 text-center">
       <Avatar voice={voice} />
       <div className="flex flex-col items-center gap-1">
-        <h1 className="text-xl font-semibold tracking-tight">QuickBite Support</h1>
-        <CallStatus voice={voice} role="customer" className="text-muted-foreground" />
+        <h1 className="text-xl font-semibold tracking-tight">{brand} Support</h1>
+        <CallStatus voice={voice} role="customer" brand={brand} className="text-muted-foreground" />
       </div>
       <div className="flex items-center gap-2 text-sm text-muted-foreground">
         <label htmlFor="customer-language">I speak</label>
@@ -128,7 +129,7 @@ function OnCall({ session }) {
       {voice.error || captions.error || desk.connection}
     </p>}
     <section aria-label="Live captions" className="mt-8 flex min-h-[180px] flex-1 flex-col overflow-hidden rounded-2xl border bg-surface">
-      <Transcript className="flex-1" turns={turns} viewer="customer" languages={config.languages}
+      <Transcript className="flex-1" turns={turns} viewer="customer" languages={config.languages} brand={brand}
         preview={captions.preview} previewLanguage={language}
         emptyText={config.mode === 'cloud' ? 'What you both say appears here as captions.' : 'Type what you would say below.'} />
       {config.mode === 'local' && <div className="border-t p-3">
@@ -145,12 +146,14 @@ function OnCall({ session }) {
 export default function CustomerCall() {
   const session = useCallSession('customer');
   const { config, configError, retryConfig, desk, voice } = session;
+  // The company is known once the call's first snapshot arrives; until then the screen just says Support.
+  const enterprise = config && desk.state?.enterprise ? findEnterprise(config.enterprises, desk.state.enterprise) : null;
   return <div className="flex h-dvh flex-col">
     <audio ref={voice.audio} autoPlay />
-    <AppHeader section="QuickBite Support" nav={false} />
+    <AppHeader section="Support" nav={false} enterprise={enterprise} />
     {configError ? <ServerError message={configError} onRetry={retryConfig} />
       : !config ? <LoadingScreen />
         : !desk.call ? <JoinCall config={config} onEnter={desk.enter} ended={desk.ended} />
-          : <OnCall session={session} />}
+          : <OnCall session={session} brand={enterprise?.name ?? ''} />}
   </div>;
 }

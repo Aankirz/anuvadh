@@ -11,11 +11,11 @@ KINDS = ("customers", "orders", "refunds", "tickets")
 
 
 def seed_rows():
-    """The same customers and orders as data/, so ids like QB-C101 and QB-1042 keep working."""
+    """The same customers, orders and insurance claims as data/, so ids like QB-1042 and CL-7714 keep working."""
     def load(name):
         return json.loads((DATA / f"{name}.json").read_text(encoding="utf-8"))
 
-    return {"customers": load("customers"), "orders": [seeded_order(row) for row in load("orders")]}
+    return {"customers": load("customers"), "orders": [seeded_order(row) for row in load("orders") + load("claims")]}
 
 
 class MemoryStore:

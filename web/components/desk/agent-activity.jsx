@@ -4,13 +4,13 @@ import { useEffect, useRef, useState } from 'react';
 import { Check, FileText, Package, UserRound } from 'lucide-react';
 
 const TICK_MS = 100;
-const WORKING_LABEL = 'Checking the order, customer and policies';
+const WORKING_LABEL = 'Checking the customer, their records and policies';
 const SOURCE_ICONS = { customer: UserRound, order: Package, policy: FileText };
 
 /** What the agent looked at, in plain words: "Asha Rao", "Order #O-1", "Refunds §2". */
 function sourceLabel({ kind, data }) {
   if (kind === 'customer') return data.name;
-  if (kind === 'order') return 'Order #' + data.id;
+  if (kind === 'order') return (data.claim ? 'Claim #' : 'Order #') + data.id;
   return data.title;
 }
 

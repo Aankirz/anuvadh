@@ -10,13 +10,14 @@ from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
 import httpx
-from fastapi import FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Header, HTTPException, Query, WebSocket, WebSocketDisconnect
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .crm import PENDING, CrmEvidence, attach, file_case_action, file_ticket
+from .enterprises import DEFAULT, ENTERPRISES, enterprise, enterprise_id
 from .evidence import GoogleEvidence, SampleEvidence, VertexPolicies
 from .guidance import advise, record_case_action
 from .insights import insights
@@ -60,15 +61,16 @@ def env(name):
     return value
 
 
-def use_evidence(state, evidence, fallback):
-    """Where lookups read customers, orders and policies. A CRM source also receives refunds and tickets."""
+def use_evidence(state, evidence, fallback, classify=None):
+    """Where lookups read customers, orders, claims and policies. A CRM source also receives refunds and tickets.
+    `classify` picks a health insurance topic when no keyword matched (Gemini in the cloud, none locally)."""
     state.evidence = evidence
     state.crm = evidence if isinstance(evidence, CrmEvidence) else None
-    state.lookup = partial(lookup, evidence, fallback)
+    state.lookup = partial(lookup, evidence, fallback, classify=classify)
 
 
 def crm_evidence(policies):
-    """The QuickBite CRM sandbox when CRM_URL is set, else None."""
+    """The CRM sandbox when CRM_URL is set, else None."""
     url = os.getenv("CRM_URL")
     return CrmEvidence(url, env("CRM_API_KEY"), policies) if url else None
 
@@ -86,7 +88,7 @@ def local_services(state):
 
 
 def cloud_services(state):
-    from .gemini import gemini_fallback
+    from .gemini import classify_claim_topic, gemini_fallback
 
     project = env("GOOGLE_CLOUD_PROJECT")
     os.environ["GOOGLE_GENAI_USE_VERTEXAI"] = "TRUE"
@@ -98,7 +100,7 @@ def cloud_services(state):
         instance=env("CLOUD_SQL_INSTANCE"), user=env("CLOUD_SQL_USER"), database=env("CLOUD_SQL_DATABASE"), **search,
     )
     text_model = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
-    use_evidence(state, evidence, partial(gemini_fallback, model=text_model))
+    use_evidence(state, evidence, partial(gemini_fallback, model=text_model), partial(classify_claim_topic, model=text_model))
     # Speech models measured on noisy Indian English, Hindi, Kannada and Telugu test calls:
     # - "long" (global) garbled most phrases ("hay my on D tube bi 4 thousand...").
     # - "chirp_3" (us) got them right, but its first preview came about 6 s into a sentence.
@@ -209,6 +211,7 @@ def snapshot(session, role):
         "turns": [{key: turn[key] for key in TURN_FIELDS if key in turn} for turn in session["turns"]],
         "voice": voice_view(session, role),
         "closed": closed_view(session),
+        "enterprise": session.get("enterprise", DEFAULT),
     }
     if role != "rep":
         return view
@@ -227,6 +230,7 @@ async def config():
     return {
         "mode": app.state.mode,
         "languages": LANGUAGES,
+        "enterprises": ENTERPRISES,
         "max_turn_chars": MAX_TYPED_TURN_CHARS,
         "code_length": CODE_LENGTH,
     }
@@ -243,7 +247,7 @@ async def create_call(body: CreateCall):
     token = secrets.token_urlsafe(32)
     while True:
         code = "".join(secrets.choice(CODE_ALPHABET) for _ in range(CODE_LENGTH))
-        if await app.state.sessions.create(code, new_session(customer["id"], customer["language"], token)):
+        if await app.state.sessions.create(code, new_session(customer["id"], customer["language"], token, enterprise_id(customer))):
             return {"code": code, "token": token, "language": "en-IN", "customer": customer}
 
 
@@ -276,10 +280,10 @@ async def save_turn(code, token, body):
 async def run_lookup(code, turn_id, request):
     if request is None:
         return
-    customer_id, turns = request
+    customer_id, turns, company = request
     try:
         async with asyncio.timeout(LOOKUP_SECONDS):
-            result = await app.state.lookup(customer_id, turns)
+            result = await app.state.lookup(customer_id, turns, company)
     except Exception:
         logger.exception("Evidence lookup failed")
         result = {"status": "error"}
@@ -343,6 +347,11 @@ async def add_case_action(code: str, body: CaseAction, authorization: TokenHeade
     return await app.state.sessions.change(code, saved)
 
 
+def outcomes_for(key):
+    """Outcome labels in the company's words: a refund on an insurance claim is a claim review."""
+    return {**OUTCOMES, "refund_requested": enterprise(key)["labels"]["refund_outcome"]}
+
+
 def require_rep(session, token):
     if authorize(session, token) != "rep":
         raise HTTPException(403, "Only support can wrap up a call.")
@@ -360,10 +369,11 @@ async def wrapup_draft(code: str, outcome: str | None = None, authorization: Tok
     code = validate_code(code)
     session = await app.state.sessions.get(code)
     require_rep(session, bearer(authorization))
+    outcomes = outcomes_for(session.get("enterprise"))
     if session.get("wrapup"):
-        return {**session["wrapup"], "saved": True, "outcomes": OUTCOMES}
+        return {**session["wrapup"], "saved": True, "outcomes": outcomes}
     customer = await app.state.evidence.customer(session["customer_id"])
-    return {**draft(session, code, customer, now().isoformat(), outcome), "saved": False, "outcomes": OUTCOMES}
+    return {**draft(session, code, customer, now().isoformat(), outcome), "saved": False, "outcomes": outcomes}
 
 
 @app.post("/api/calls/{code}/wrapup")
@@ -396,7 +406,7 @@ async def save_wrapup(code: str, body: WrapUp, authorization: TokenHeader = None
         fields = await file_ticket(app.state.crm, code, session["customer_id"], record["ticket"])
         record = await app.state.sessions.change(code, lambda current: attach_ticket(current, record, fields))
     await app.state.sessions.save_history(record)
-    return {**record, "saved": True, "outcomes": OUTCOMES}
+    return {**record, "saved": True, "outcomes": outcomes_for(session.get("enterprise"))}
 
 
 SupportKeyHeader = Annotated[str | None, Header(alias="X-Support-Key")]
@@ -434,13 +444,17 @@ def connected_crm():
     return app.state.crm
 
 
+EnterpriseQuery = Annotated[str, Query(max_length=40)]
+
+
 @app.get("/api/crm")
-async def crm_accounts(support_key: SupportKeyHeader = None):
-    """Customers with their live orders, refunds and tickets, read from the CRM. The CRM key never leaves the server."""
+async def crm_accounts(support_key: SupportKeyHeader = None, enterprise: EnterpriseQuery = DEFAULT):
+    """One company's customers with their live orders or claims, refunds and tickets, read from the CRM.
+    The CRM key never leaves the server."""
     require_support_key(support_key, "Enter the support access key to see the CRM.")
     crm = connected_crm()
     try:
-        customers = await crm.customers()
+        customers = [row for row in await crm.customers() if enterprise_id(row) == enterprise]
         return {"customers": await asyncio.gather(*(crm.account(customer) for customer in customers))}
     except httpx.HTTPError as error:
         logger.warning("CRM read failed (%s)", type(error).__name__)
@@ -461,9 +475,15 @@ async def create_demo_order(body: DemoOrder, support_key: SupportKeyHeader = Non
 
 
 @app.get("/api/insights")
-async def call_insights(support_key: SupportKeyHeader = None):
+async def call_insights(support_key: SupportKeyHeader = None, enterprise: EnterpriseQuery = DEFAULT):
+    """Saved calls of one company. Calls saved before companies existed are Swiggy's."""
     require_support_key(support_key, "Enter the support access key to see insights.")
-    return insights(await app.state.sessions.recent_history(INSIGHT_CALLS))
+    calls = await app.state.sessions.recent_history(INSIGHT_CALLS)
+    return insights([call for call in calls if call_enterprise(call) == enterprise], outcomes_for(enterprise))
+
+
+def call_enterprise(call):
+    return call.get("enterprise") or enterprise_id(call.get("customer"))
 
 
 @app.post("/api/calls/{code}/voice")

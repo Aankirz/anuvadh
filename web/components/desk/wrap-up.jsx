@@ -49,7 +49,7 @@ export function QaChecks({ qa }) {
   </ul>;
 }
 
-/** Where the record stands in the QuickBite CRM, when the desk is connected to one. */
+/** Where the record stands in the CRM, when the desk is connected to one. */
 export function CrmReference({ record }) {
   if (record?.crm_id) return <span>CRM {record.crm_id}</span>;
   if (record?.crm_status === 'failed') return <span className="text-warning">Not sent to CRM</span>;
@@ -156,7 +156,7 @@ export function WrapUp({ call, onSaved, onBack, className }) {
         <h3 className="text-xs font-medium uppercase tracking-wider text-muted-foreground">Call quality</h3>
         <div className="flex items-center gap-4">
           <ScoreRing score={draft.qa.score} />
-          <p className="text-sm text-muted-foreground">Checked on every call against the QuickBite handling guide.
+          <p className="text-sm text-muted-foreground">Checked on every call against the handling guide.
             {draft.qa.avg_reply_seconds != null && ` Average reply time ${draft.qa.avg_reply_seconds}s.`}</p>
         </div>
         <QaChecks qa={draft.qa} />

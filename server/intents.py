@@ -14,10 +14,21 @@ class Intent:
     REFUND_STATUS = "REFUND_STATUS"
     REVIEW_ESCALATION = "REVIEW_ESCALATION"
     WITHDRAW_ESCALATION = "WITHDRAW_ESCALATION"
+    # Health insurance claims (server/insurance.py)
+    CLAIM_SUMMARY = "CLAIM_SUMMARY"
+    ROOM_RENT = "ROOM_RENT"
+    WRONG_CUT = "WRONG_CUT"
+    PRE_HOSPITAL = "PRE_HOSPITAL"
+    OUTSIDE_BILLS = "OUTSIDE_BILLS"
+    POST_HOSPITAL = "POST_HOSPITAL"
+    ALCOHOL_NOTE = "ALCOHOL_NOTE"
+    CLAIM_DOCUMENTS = "CLAIM_DOCUMENTS"
+    GRIEVANCE = "GRIEVANCE"
+    SCHEMES = "SCHEMES"
 
 
 class Policy:
-    """Ids of the QuickBite policies in the knowledge base (data/policies)."""
+    """Ids of the Swiggy policies in the knowledge base (data/policies)."""
     REFUNDS = "refunds"
     MISSING_DELIVERY = "missing-delivery"
     ESCALATION = "escalation"
@@ -30,7 +41,8 @@ LANGUAGES = {
     "ml-IN": "Malayalam", "gu-IN": "Gujarati", "pa-IN": "Punjabi", "ur-IN": "Urdu",
 }
 REFUND_INTENTS = {Intent.CHECK_REFUND, Intent.REFUND_STATUS}
-ORDER_ID = re.compile(r"\bQB[- ]?\d{4}\b", re.IGNORECASE)
+# Food orders are QB-1042; health insurance claims are CL-7714.
+ORDER_ID = re.compile(r"\b(?:QB|CL)[- ]?\d{4}\b", re.IGNORECASE)
 
 WITHDRAW_PHRASES = (
     "don't escalate", "do not escalate", "no need to escalate", "don't want to escalate",
@@ -75,7 +87,8 @@ DELIVERY_FOLLOWUP = re.compile(
 
 
 def order_id(text):
-    return "QB-" + re.sub(r"\D", "", text) if ORDER_ID.fullmatch(text.strip()) else None
+    text = text.strip()
+    return text[:2].upper() + "-" + re.sub(r"\D", "", text) if ORDER_ID.fullmatch(text) else None
 
 
 def last_order_id(text):

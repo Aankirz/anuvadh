@@ -5,6 +5,8 @@ escalation changes the advice immediately.
 """
 from fastapi import HTTPException
 
+from .claim_advice import claim_advice
+from .enterprises import is_insurance
 from .intents import REFUND_INTENTS, Intent, Policy
 
 DIRECT_REFUND_TIER = "Gold"
@@ -33,7 +35,7 @@ STEPS = {
         "I’ll check whether a refund request has been recorded before giving you a timeline.",
     ),
     Intent.REVIEW_ESCALATION: (
-        "Escalate this case to a supervisor under the QuickBite policy.",
+        "Escalate this case to a supervisor under the Swiggy policy.",
         "I’m sorry about this. I’ll escalate this to a supervisor for review and let you know when there’s an update.",
     ),
 }
@@ -43,6 +45,8 @@ UNAVAILABLE_REFUND = "Refund eligibility is unavailable. Check again before quot
 def advise(lookup, case_actions):
     if lookup.get("status") != "ready":
         return {key: lookup[key] for key in ("status", "turn_id") if key in lookup}
+    if lookup.get("domain") == "insurance":
+        return claim_advice(lookup, case_actions)
     evidence = sorted(lookup["evidence"], key=lambda item: EVIDENCE_ORDER[item["kind"]])
     intent, suggestion, reply = next_step(evidence, lookup["missing_order"], lookup["intent"])
     if intent == Intent.CONFIRM_ORDER and (unknown := lookup.get("unknown_order")):
@@ -113,7 +117,7 @@ def food_safety_step(evidence):
         )
     if has_order:
         return (
-            "Escalate now. QuickBite’s food-safety policy requires supervisor review for reported contamination.",
+            "Escalate now. Swiggy’s food-safety policy requires supervisor review for reported contamination.",
             "That’s a food-safety concern. I’ll escalate it to a supervisor right away. Which item was affected?",
         )
     return (
@@ -228,10 +232,12 @@ def record_case_action(session, code, body, at):
     if action is None:
         raise HTTPException(409, "This action is not available for the current order.")
     if body.kind == "refund" and not (body.delivery_verified and body.payment_verified):
-        raise HTTPException(422, "Confirm the missing delivery and payment before requesting a refund.")
+        raise HTTPException(422, "Tick both checks before recording this request.")
     refund = body.kind == "refund"
+    # A refund on a health insurance claim is a claim review (CR); food orders keep RF.
+    prefix = ("CR" if is_insurance(session.get("enterprise")) else "RF") if refund else "ESC"
     record = {
-        "id": f"{'RF' if refund else 'ESC'}-{code}-{len(records) + 1:02d}",
+        "id": f"{prefix}-{code}-{len(records) + 1:02d}",
         "kind": body.kind,
         "order_id": action["order_id"],
         "status": "pending_review" if refund else "open",

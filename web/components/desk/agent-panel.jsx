@@ -1,12 +1,13 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { ChevronRight, Circle, CircleCheck, CornerDownLeft, FileText, LoaderCircle, Package, ShieldAlert, UserRound } from 'lucide-react';
+import { ChevronRight, Circle, CircleCheck, CornerDownLeft, FileHeart, FileText, LoaderCircle, Package, ShieldAlert, UserRound } from 'lucide-react';
 import { AgentOrb } from '@/components/agent-orb';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
+import { labelsOf } from '@/lib/enterprise';
 import { cn } from '@/lib/utils';
 import { recordAction } from '@/hooks/use-call-session';
 import { AgentActivity } from './agent-activity';
@@ -15,7 +16,7 @@ import { CrmReference } from './wrap-up';
 
 const money = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 });
 const clock = new Intl.DateTimeFormat('en-IN', { hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata' });
-const ACTION_LABELS = { refund: 'Initiate refund', escalate: 'Escalate to supervisor' };
+const actionLabel = (labels, kind) => kind === 'refund' ? labels.refund : labels.escalate;
 const STATE_LABELS = {
   idle: ['Standing by', 'Advice appears after the customer speaks.'],
   listening: ['Listening', 'Following the conversation.'],
@@ -24,7 +25,7 @@ const STATE_LABELS = {
   alert: ['Needs attention', null],
 };
 const STATUS_NOTES = {
-  no_match: 'Nothing in the order records or policies matches this turn.',
+  no_match: 'Nothing in the records or policies matches this turn.',
   error: 'The lookup failed. Ask the customer to repeat, or type what they said.',
 };
 
@@ -75,7 +76,7 @@ function NextStep({ lookup, state, stale }) {
   </section>;
 }
 
-function ActionConfirm({ action, call, onDone, onCancel }) {
+function ActionConfirm({ action, call, labels, onDone, onCancel }) {
   const [delivery, setDelivery] = useState(false);
   const [payment, setPayment] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -99,15 +100,15 @@ function ActionConfirm({ action, call, onDone, onCancel }) {
   }
 
   return <form onSubmit={confirm} className="mt-3 flex flex-col gap-3 rounded-xl border p-4 animate-caption-in">
-    <p className="text-sm"><span className="font-medium">{ACTION_LABELS[action.kind]}</span>
+    <p className="text-sm"><span className="font-medium">{actionLabel(labels, action.kind)}</span>
       <span className="text-muted-foreground"> · {action.order_id}{refund && ' · ' + money.format(action.amount_inr)}</span></p>
     {refund && <div className="flex flex-col gap-2.5">
-      <Label className="font-normal"><Checkbox checked={delivery} onCheckedChange={value => setDelivery(value === true)} />I verified the delivery is missing</Label>
-      <Label className="font-normal"><Checkbox checked={payment} onCheckedChange={value => setPayment(value === true)} />I verified the payment and amount</Label>
+      <Label className="font-normal"><Checkbox checked={delivery} onCheckedChange={value => setDelivery(value === true)} />{labels.refund_checks[0]}</Label>
+      <Label className="font-normal"><Checkbox checked={payment} onCheckedChange={value => setPayment(value === true)} />{labels.refund_checks[1]}</Label>
     </div>}
     <div className="flex gap-2">
       <Button size="sm" disabled={saving || (refund && !(delivery && payment))}>
-        {saving && <LoaderCircle className="animate-spin" />}Confirm {refund ? 'refund request' : 'escalation'}
+        {saving && <LoaderCircle className="animate-spin" />}Confirm
       </Button>
       <Button size="sm" variant="ghost" type="button" disabled={saving} onClick={onCancel}>Cancel</Button>
     </div>
@@ -116,7 +117,7 @@ function ActionConfirm({ action, call, onDone, onCancel }) {
   </form>;
 }
 
-function CaseActions({ lookup, call, pending, records, onRecorded }) {
+function CaseActions({ lookup, call, pending, records, labels, onRecorded }) {
   const [choice, setChoice] = useState(null);
   const current = choice?.turnId === lookup?.turn_id && !pending ? choice : null;
   const actions = lookup?.available_actions ?? [];
@@ -126,16 +127,16 @@ function CaseActions({ lookup, call, pending, records, onRecorded }) {
     {actions.length > 0 && <div>
       <div className="flex flex-wrap gap-2">{actions.map(action =>
         <Button key={action.kind} size="sm" variant={current?.kind === action.kind ? 'secondary' : 'outline'} disabled={pending}
-          onClick={() => setChoice({ ...action, turnId: lookup.turn_id })}>{ACTION_LABELS[action.kind]}</Button>)}
+          onClick={() => setChoice({ ...action, turnId: lookup.turn_id })}>{actionLabel(labels, action.kind)}</Button>)}
       </div>
-      {current && <ActionConfirm key={current.kind} action={current} call={call}
+      {current && <ActionConfirm key={current.kind} action={current} call={call} labels={labels}
         onCancel={() => setChoice(null)} onDone={async () => { setChoice(null); await onRecorded(); }} />}
     </div>}
     {records?.length > 0 && <ul className="flex flex-col divide-y rounded-xl border">
       {records.map(item => <li key={item.id} className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-sm">
         <span className="flex items-center gap-2">
           <span className={cn('size-1.5 rounded-full', item.kind === 'refund' ? 'bg-warning' : 'bg-info')} />
-          {item.kind === 'refund' ? 'Refund pending review' : 'Escalation open'}
+          {item.kind === 'refund' ? labels.refund_done : 'Escalation open'}
         </span>
         <span className="flex flex-col items-end font-mono text-xs text-muted-foreground">
           {item.id}<CrmReference record={item} />
@@ -151,6 +152,67 @@ function Fact({ label, children }) {
   </div>;
 }
 
+const shortDate = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+
+/** A health insurance claim: what was billed and paid, and the hospital records the agent read. */
+function ClaimFacts({ data }) {
+  const { claim } = data;
+  return <>
+    <p className="flex items-center gap-2 text-sm font-medium"><FileHeart className="size-4 text-muted-foreground" />{data.item}
+      <span className="ml-auto font-mono text-xs font-normal text-muted-foreground">#{data.id}</span></p>
+    <dl className="mt-1.5">
+      <Fact label="Status">{data.status}</Fact>
+      <Fact label="Billed">{money.format(data.amount_inr)}</Fact>
+      <Fact label="Paid">{money.format(claim.paid_inr)}</Fact>
+      <Fact label="Hospital">{claim.hospital}</Fact>
+      <Fact label="Policy">{claim.policy_id} · since {shortDate.format(new Date(claim.policy_start))}</Fact>
+    </dl>
+    {claim.hospital_records?.length > 0 && <details className="group mt-2">
+      <summary className="flex cursor-pointer list-none items-center gap-2 rounded-md text-sm text-muted-foreground outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 [&::-webkit-details-marker]:hidden">
+        Hospital records ({claim.hospital_records.length})
+        <ChevronRight className="ml-auto size-4 transition-transform group-open:rotate-90" />
+      </summary>
+      <ul className="mt-2 flex list-disc flex-col gap-1 pl-5 text-sm text-muted-foreground">
+        {claim.hospital_records.map(line => <li key={line}>{line}</li>)}
+      </ul>
+    </details>}
+  </>;
+}
+
+/** The money that can still come back on this claim: cuts against the rules and bills never claimed. */
+function Recovery({ money: audit }) {
+  if (!audit?.recoverable_inr) return null;
+  const rows = [
+    ...audit.wrong_cuts.map(cut => ({ key: cut.head, label: cut.head, tag: 'Wrong cut', amount: cut.back_inr, tone: 'bg-destructive' })),
+    ...audit.extras.map(bill => ({ key: bill.item, label: bill.item, tag: 'Not claimed', amount: bill.back_inr, tone: 'bg-warning' })),
+  ];
+  const paidShare = Math.round(100 * audit.paid_inr / audit.billed_inr);
+  const backShare = Math.min(100 - paidShare, Math.round(100 * audit.recoverable_inr / audit.billed_inr));
+  return <section aria-labelledby="recovery" className="flex flex-col gap-3 rounded-xl border bg-background p-4 shadow-xs animate-advice-in">
+    <div className="flex items-baseline justify-between gap-3">
+      <h3 id="recovery" className="text-xs font-medium uppercase tracking-wider text-muted-foreground">Money still claimable</h3>
+      <span className="font-mono text-xl font-semibold tabular-nums text-success">{money.format(audit.recoverable_inr)}</span>
+    </div>
+    <div aria-hidden="true" className="flex h-2 overflow-hidden rounded-full bg-muted">
+      <span className="bg-foreground/70" style={{ width: paidShare + '%' }} />
+      <span className="bg-success" style={{ width: backShare + '%' }} />
+    </div>
+    <p className="text-sm text-muted-foreground">
+      Paid {money.format(audit.paid_inr)} of {money.format(audit.billed_inr)}. After review:{' '}
+      <span className="font-medium text-foreground">{money.format(audit.after_review_inr)}</span>.
+    </p>
+    <ul className="flex flex-col divide-y text-sm">
+      {rows.map(row => <li key={row.key} className="flex items-start gap-3 py-2">
+        <span className={cn('mt-1.5 size-1.5 shrink-0 rounded-full', row.tone)} aria-hidden="true" />
+        <span className="min-w-0 flex-1"><span className="block">{row.label}</span>
+          <span className="text-xs text-muted-foreground">{row.tag}</span></span>
+        <span className="font-mono tabular-nums">{money.format(row.amount)}</span>
+      </li>)}
+    </ul>
+    <p className="text-xs text-muted-foreground">After co-pay. Extra bills by {shortDate.format(new Date(audit.file_extras_by))}.</p>
+  </section>;
+}
+
 function Evidence({ items }) {
   if (!items?.length) return null;
   return <section aria-labelledby="evidence" className="flex flex-col gap-1">
@@ -161,7 +223,8 @@ function Evidence({ items }) {
           <span className="ml-auto font-mono text-xs font-normal text-muted-foreground">{data.id}</span></p>
         <dl className="mt-1.5"><Fact label="City">{data.city}</Fact><Fact label="Tier">{data.tier}</Fact></dl>
       </>}
-      {kind === 'order' && <>
+      {kind === 'order' && data.claim && <ClaimFacts data={data} />}
+      {kind === 'order' && !data.claim && <>
         <p className="flex items-center gap-2 text-sm font-medium"><Package className="size-4 text-muted-foreground" />{data.item}
           <span className="ml-auto font-mono text-xs font-normal text-muted-foreground">#{data.id}</span></p>
         <dl className="mt-1.5">
@@ -227,8 +290,9 @@ function Checklist({ items }) {
 }
 
 /** The agent beside the call: its state, the next step, case actions and the facts behind them. */
-export function AgentPanel({ call, mode, state, onCall, streams, onRecorded, className }) {
+export function AgentPanel({ call, mode, state, onCall, streams, onRecorded, className, enterprise }) {
   const lookup = state?.lookup;
+  const labels = labelsOf(enterprise);
   const pending = state?.assist_pending;
   const orbState = agentState(lookup, pending, onCall);
   const note = STATUS_NOTES[lookup?.status];
@@ -240,11 +304,12 @@ export function AgentPanel({ call, mode, state, onCall, streams, onRecorded, cla
       {orbState === 'thinking' && !ready && <Thinking />}
       {note && <p className="text-sm text-muted-foreground">{note}</p>}
       {ready && <NextStep key={lookup.turn_id} lookup={lookup} state={orbState} stale={pending} />}
-      <CaseActions lookup={lookup} call={call} pending={pending} records={state?.case_actions} onRecorded={onRecorded} />
+      {ready && <Recovery money={lookup.recovery} />}
+      <CaseActions lookup={lookup} call={call} pending={pending} records={state?.case_actions} labels={labels} onRecorded={onRecorded} />
       <Checklist items={state?.checklist} />
       <Evidence items={lookup?.evidence} />
       {orbState === 'idle' && !lookup?.evidence?.length && <ol className="flex flex-col gap-3 text-sm text-muted-foreground">
-        {[mode === 'cloud' ? 'Call the customer when they have joined.' : 'Wait for the customer to type.', 'The agent listens and fetches their order and the matching policy.', 'Follow the recommended action and record it here.'].map((step, index) =>
+        {[mode === 'cloud' ? 'Call the customer when they have joined.' : 'Wait for the customer to type.', `The agent listens and fetches their ${labels.record.toLowerCase()} and the matching policy.`, 'Follow the recommended action and record it here.'].map((step, index) =>
           <li key={step} className="flex gap-3"><span className="grid size-5 shrink-0 place-items-center rounded-full border font-mono text-[0.6875rem]">{index + 1}</span>{step}</li>)}
       </ol>}
     </div>

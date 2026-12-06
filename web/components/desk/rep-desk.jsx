@@ -10,6 +10,8 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { request } from '@/lib/api';
+import { DEFAULT_ENTERPRISE, findEnterprise, labelsOf, saveEnterprise, savedEnterprise } from '@/lib/enterprise';
+import { cn } from '@/lib/utils';
 import { forgetSupportKey, saveSupportKey, savedSupportKey } from '@/lib/support-key';
 import { useCallSession } from '@/hooks/use-call-session';
 import { AgentPanel } from './agent-panel';
@@ -28,7 +30,30 @@ function CustomerInitials({ name }) {
   </span>;
 }
 
-function StartCall({ config, onEnter, ended, saved }) {
+/** Step one on the desk: which company's line this rep is answering. */
+function EnterprisePicker({ enterprises, value, onChange, counts }) {
+  return <fieldset className="flex flex-col gap-2">
+    <legend className="mb-2 text-sm font-medium">Company</legend>
+    <div role="radiogroup" aria-label="Company" className="grid gap-2">
+      {enterprises.map(row => <button key={row.id} type="button" role="radio" aria-checked={value === row.id}
+        onClick={() => onChange(row.id)}
+        className={cn('group flex items-center gap-3 rounded-xl border p-3 text-left outline-none transition-[border-color,box-shadow,background-color]',
+          'hover:bg-accent/60 focus-visible:ring-[3px] focus-visible:ring-ring/50',
+          value === row.id ? 'border-foreground/70 bg-accent/40 shadow-sm' : 'border-border')}>
+        <span aria-hidden="true" className="grid size-9 shrink-0 place-items-center rounded-lg text-base font-bold text-white"
+          style={{ backgroundColor: row.accent }}>{row.name[0]}</span>
+        <span className="flex min-w-0 flex-col leading-tight">
+          <span className="truncate font-medium">{row.name}</span>
+          <span className="truncate text-xs text-muted-foreground">
+            {row.industry}{counts?.[row.id] != null && ` · ${counts[row.id]} customers`}
+          </span>
+        </span>
+      </button>)}
+    </div>
+  </fieldset>;
+}
+
+function StartCall({ config, enterpriseId, onEnterprise, onEnter, ended, saved }) {
   const [selected, setSelected] = useState('');
   const [supportKey, setSupportKey] = useState('');
   // Customer names are only listed once the support key is accepted; a working key is remembered in this browser.
@@ -36,8 +61,13 @@ function StartCall({ config, onEnter, ended, saved }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(ended);
   const needsKey = config.mode === 'cloud';
-  const customer = selected || customers?.[0]?.id || '';
-  const current = customers?.find(row => row.id === customer);
+  const companyOf = row => row.enterprise ?? DEFAULT_ENTERPRISE;
+  const listed = customers?.filter(row => companyOf(row) === enterpriseId);
+  const counts = customers && Object.fromEntries(config.enterprises.map(row =>
+    [row.id, customers.filter(item => companyOf(item) === row.id).length]));
+  const customer = listed?.some(row => row.id === selected) ? selected : listed?.[0]?.id || '';
+  const current = listed?.find(row => row.id === customer);
+  const records = labelsOf(findEnterprise(config.enterprises, enterpriseId)).records.toLowerCase();
   const details = row => [row.city, config.languages[row.language] ?? row.language, row.tier].join(' · ');
 
   async function unlock(key) {
@@ -84,7 +114,7 @@ function StartCall({ config, onEnter, ended, saved }) {
     <form onSubmit={submit} className="flex max-w-sm flex-col gap-6">
       <div className="flex flex-col gap-2">
         <h1 className="text-3xl font-semibold tracking-tight">Start a support call</h1>
-        <p className="text-muted-foreground text-pretty">Pick the customer. The agent loads their orders and your policies as you talk.</p>
+        <p className="text-muted-foreground text-pretty">Pick the company and the customer. The agent loads their {records} and the company&apos;s policies as you talk.</p>
       </div>
       {locked
         ? <div className="flex flex-col gap-2">
@@ -93,6 +123,7 @@ function StartCall({ config, onEnter, ended, saved }) {
             onChange={event => setSupportKey(event.target.value)} />
         </div>
         : <>
+          <EnterprisePicker enterprises={config.enterprises} value={enterpriseId} onChange={onEnterprise} counts={counts} />
           <div className="flex flex-col gap-2">
             <Label htmlFor="customer">Customer</Label>
             <Select value={customer} onValueChange={setSelected}>
@@ -107,7 +138,7 @@ function StartCall({ config, onEnter, ended, saved }) {
                 </SelectValue>
               </SelectTrigger>
               <SelectContent position="popper" sideOffset={6}>
-                {(customers ?? []).map(row => <SelectItem key={row.id} value={row.id} className="py-2 pl-2">
+                {(listed ?? []).map(row => <SelectItem key={row.id} value={row.id} className="py-2 pl-2">
                   <span className="flex items-center gap-3">
                     <CustomerInitials name={row.name} />
                     <span className="flex flex-col gap-0.5 leading-tight">
@@ -232,7 +263,7 @@ function CallBar({ session, wrapping, onWrapUp }) {
   </div>;
 }
 
-function Desk({ session, onSaved }) {
+function Desk({ session, enterprise, onSaved }) {
   const { config, desk, voice, captions, language } = session;
   const onCall = isOnCall(voice);
   const [wrapping, setWrapping] = useState(false);
@@ -247,7 +278,7 @@ function Desk({ session, onSaved }) {
     <CallBar session={session} wrapping={wrapping} onWrapUp={() => setWrapping(true)} />
     <div className="grid min-h-0 flex-1 lg:grid-cols-[minmax(0,1fr)_minmax(360px,0.9fr)]">
       <section aria-label="Conversation" className="flex min-h-[420px] flex-col lg:min-h-0 lg:border-r">
-        <Transcript className="flex-1" turns={desk.state?.turns} viewer="rep" languages={config.languages}
+        <Transcript className="flex-1" turns={desk.state?.turns} viewer="rep" languages={config.languages} brand={enterprise?.name}
           preview={captions.preview} previewLanguage={language} emptyText={emptyText} />
         <div className="border-t p-4 sm:px-6">
           <Composer call={desk.call} language={language} maxChars={config.max_turn_chars}
@@ -256,7 +287,7 @@ function Desk({ session, onSaved }) {
       </section>
       {wrapping
         ? <WrapUp className="border-t bg-surface lg:border-t-0" call={desk.call} onBack={() => setWrapping(false)} onSaved={onSaved} />
-        : <AgentPanel className="border-t lg:border-t-0" call={desk.call} mode={config.mode} state={desk.state} onCall={onCall}
+        : <AgentPanel className="border-t lg:border-t-0" call={desk.call} mode={config.mode} state={desk.state} onCall={onCall} enterprise={enterprise}
           streams={[voice.stream, voice.remoteStream]} onRecorded={desk.refresh} />}
     </div>
   </div>;
@@ -266,12 +297,22 @@ export default function RepDesk() {
   const session = useCallSession('rep');
   const { config, configError, retryConfig, desk, voice } = session;
   const [saved, setSaved] = useState(null);
+  const [picked, setPicked] = useState(null);
+  useEffect(() => setPicked(savedEnterprise()), []);
+  // On a call the company is the customer's; before one, the company the rep picked.
+  const enterpriseId = desk.call?.customer?.enterprise ?? picked;
+  const enterprise = config && enterpriseId ? findEnterprise(config.enterprises, enterpriseId) : null;
+  function pick(id) {
+    saveEnterprise(id);
+    setPicked(id);
+  }
   return <div className="flex h-dvh flex-col">
     <audio ref={voice.audio} autoPlay />
-    <AppHeader section="Support desk" mode={config?.mode} />
+    <AppHeader section="Support desk" mode={config?.mode} enterprise={enterprise} />
     {configError ? <ServerError message={configError} onRetry={retryConfig} />
-      : !config ? <LoadingScreen />
-        : !desk.call ? <StartCall config={config} onEnter={data => { setSaved(null); desk.enter(data); }} ended={desk.ended} saved={saved} />
-          : <Desk session={session} onSaved={record => { setSaved(record); session.leave(); }} />}
+      : !config || !enterprise ? <LoadingScreen />
+        : !desk.call ? <StartCall config={config} enterpriseId={enterprise.id} onEnterprise={pick}
+          onEnter={data => { setSaved(null); desk.enter(data); }} ended={desk.ended} saved={saved} />
+          : <Desk session={session} enterprise={enterprise} onSaved={record => { setSaved(record); session.leave(); }} />}
   </div>;
 }

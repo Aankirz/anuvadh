@@ -14,7 +14,7 @@ BASE_HINTS = ("QuickBite", "refund", "supervisor", "delivery", "order")
 # Gemini captions are taught the order-number format, never real numbers: given this customer's orders as hints,
 # it wrote one of them in place of a different number the caller said in 12 of 20 test calls (bench, 2026-12-06).
 # These describe the shape instead and got every spoken number right (20 of 20, ten languages).
-ORDER_FORMAT_HINTS = ("QB order number", "order QB-", "QB hyphen four digits")
+ORDER_FORMAT_HINTS = ("QB order number", "order QB-", "QB hyphen four digits", "claim CL-", "CL hyphen four digits")
 VOCABULARY = (*BASE_HINTS, *ORDER_FORMAT_HINTS)
 # When Gemini can't make out the audio it sometimes writes its custom vocabulary back as the caption, as a quoted
 # list ("'QuickBite', 'refund', 'supervisor', ..."; production, 2026-12-06). Two or more quoted entries in a row

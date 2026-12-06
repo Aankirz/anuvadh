@@ -20,7 +20,8 @@ MAX_NEW_ID_TRIES = 20
 
 class NewRefund(BaseModel):
     order_id: str = Field(max_length=20)
-    amount_inr: int = Field(gt=0, le=100_000)
+    # Up to ₹10 lakh: a claim review on a health insurance claim can be far larger than a food refund.
+    amount_inr: int = Field(gt=0, le=1_000_000)
     reason: str = Field(min_length=1, max_length=200)
     call_code: str = Field(default="", max_length=16)
 
