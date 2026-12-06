@@ -5,7 +5,7 @@
   {"id":"QB-C104","name":"Arjun Mehta","city":"Pune","tier":"Gold","language":"en-IN","enterprise":"swiggy"},
   {"id":"QB-C105","name":"Kavya Nair","city":"Kochi","tier":"Standard","language":"en-IN","enterprise":"swiggy"},
   {"id":"QB-C106","name":"Ravi Kumar","city":"Bengaluru","tier":"Gold","language":"kn-IN","enterprise":"swiggy"},
-  {"id":"SH-C201","name":"Dnyaneshwar Shinde","city":"Ausa, Latur","tier":"Family Floater ₹3L","language":"mr-IN","enterprise":"star-health"},
+  {"id":"SH-C201","name":"Yash Hegde","city":"Ausa, Latur","tier":"Family Floater ₹3L","language":"mr-IN","enterprise":"star-health"},
   {"id":"SH-C202","name":"Sunita Devi","city":"Patna","tier":"Family Floater ₹5L","language":"hi-IN","enterprise":"star-health"},
   {"id":"SH-C203","name":"Mohammed Rafiq","city":"Hyderabad","tier":"Senior Care ₹5L","language":"te-IN","enterprise":"star-health"},
   {"id":"SH-C204","name":"Anand Kulkarni","city":"Pune","tier":"Family Floater ₹10L","language":"en-IN","enterprise":"star-health"}
