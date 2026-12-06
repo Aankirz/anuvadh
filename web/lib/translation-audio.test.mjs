@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createOriginalVolume, ORIGINAL_UNDER_TRANSLATION, UNTRANSLATED_FALLBACK_MS } from './translation-audio.js';
+import { createOriginalVolume, isSpeech, ORIGINAL_UNDER_TRANSLATION, UNTRANSLATED_FALLBACK_MS } from './translation-audio.js';
 
 const tick = { elapsedMs: 100, speaking: false, interpreting: false };
 
@@ -28,4 +28,16 @@ test('short untranslated sounds spread over a long call never bring the original
     volume({ ...tick, translating: true, interpreting: true });
   }
   assert.equal(volume({ ...tick, translating: true, speaking: true }), ORIGINAL_UNDER_TRANSLATION);
+});
+
+test('steady background noise is not counted as the other person talking', () => {
+  assert.equal(isSpeech(0.02), false);
+  assert.equal(isSpeech(0.1), true);
+});
+
+test('a male voice that starts 5 s late does not bring the original back', () => {
+  const volume = createOriginalVolume();
+  let level;
+  for (let ms = 0; ms < 5000; ms += 100) level = volume({ ...tick, translating: true, speaking: true });
+  assert.equal(level, ORIGINAL_UNDER_TRANSLATION);
 });

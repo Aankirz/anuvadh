@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { request } from '@/lib/api';
-import { createOriginalVolume, createTranslationOutput, ORIGINAL_UNDER_TRANSLATION } from '@/lib/translation-audio';
+import { createOriginalVolume, createTranslationOutput, isSpeech, ORIGINAL_UNDER_TRANSLATION } from '@/lib/translation-audio';
 
 // Public STUN only: calls between networks that block direct connections would also need a TURN server.
 const ICE_SERVERS = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }];
@@ -8,7 +8,8 @@ const ICE_GATHER_MS = 2500;
 const LISTEN_MS = 100;
 // Keep counting as interpreted speech through the short pauses between interpreted phrases.
 const HOLD_MS = 1200;
-const SPEECH_LEVEL = 0.01;
+// Gemini's voice is clean, so any sound on the interpreted track is speech.
+const INTERPRETED_LEVEL = 0.01;
 
 function levelMeter(context, stream) {
   const analyser = context.createAnalyser();
@@ -40,9 +41,9 @@ function quietOriginalWhileTranslating(interpreted, original, translating) {
       originalStream = element.srcObject;
       originalLevel = levelMeter(context, originalStream);
     }
-    if (interpretedLevel() > SPEECH_LEVEL) lastInterpreted = Date.now();
+    if (interpretedLevel() > INTERPRETED_LEVEL) lastInterpreted = Date.now();
     const volume = volumeFor({
-      translating: translating.current, speaking: originalLevel() > SPEECH_LEVEL,
+      translating: translating.current, speaking: isSpeech(originalLevel()),
       interpreting: Date.now() - lastInterpreted < HOLD_MS, elapsedMs: LISTEN_MS,
     });
     if (element) element.volume = volume;
@@ -68,7 +69,10 @@ function openMicrophone() {
   if (!navigator.mediaDevices?.getUserMedia) {
     return Promise.reject(Object.assign(new Error('Open the app over HTTPS to use your microphone.'), { name: 'Insecure' }));
   }
-  return navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
+  return navigator.mediaDevices.getUserMedia({
+    // voiceIsolation is Chrome's stronger, speech-only filter; browsers without it ignore the setting.
+    audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true, voiceIsolation: true },
+  });
 }
 
 function micProblem(problem) {
