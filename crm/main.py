@@ -8,7 +8,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Annotated, Literal
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi import Depends, FastAPI, Header, HTTPException, Path, Request
 from pydantic import BaseModel, Field
 
 from .orders import IST, SCENARIOS, now, order_view, refund_view, scenario_order
@@ -16,6 +16,8 @@ from .store import FirestoreStore, MemoryStore
 
 MAX_TICKET_ORDERS = 10
 MAX_NEW_ID_TRIES = 20
+MAX_CALL_TURNS = 200
+MAX_TURN_CHARS = 2000
 
 
 class NewRefund(BaseModel):
@@ -35,6 +37,25 @@ class NewTicket(BaseModel):
     orders: list[str] = Field(default_factory=list, max_length=MAX_TICKET_ORDERS)
     summary: str = Field(default="", max_length=4000)
     call_code: str = Field(default="", max_length=16)
+
+
+class CallTurn(BaseModel):
+    speaker: Literal["rep", "customer"]
+    language: str = Field(max_length=12)
+    text: str = Field(max_length=MAX_TURN_CHARS)
+    translation: str | None = Field(default=None, max_length=MAX_TURN_CHARS)
+    at: str = Field(max_length=40)
+
+
+class CallLog(BaseModel):
+    """One support call as the desk last saw it: live while it runs, ended with its outcome after wrap-up."""
+    customer_id: str = Field(max_length=20)
+    started_at: str = Field(max_length=40)
+    status: Literal["live", "ended"]
+    languages: list[str] = Field(default_factory=list, max_length=4)
+    turns: list[CallTurn] = Field(default_factory=list, max_length=MAX_CALL_TURNS)
+    outcome: str | None = Field(default=None, max_length=40)
+    ticket_id: str | None = Field(default=None, max_length=20)
 
 
 class NewSandboxOrder(BaseModel):
@@ -156,13 +177,25 @@ def add_routes(app):
     async def tickets(call_code: str):
         return newest_first(await store().find("tickets", "call_code", call_code), "created_at")
 
+    @app.put("/calls/{code}")
+    async def log_call(code: Annotated[str, Path(max_length=16)], body: CallLog):
+        await found("customers", body.customer_id, "No such customer.")
+        existing = await store().get("calls", code)
+        if existing and existing["customer_id"] != body.customer_id:
+            raise HTTPException(409, "This call belongs to another customer.")
+        row = {**body.model_dump(), "code": code, "updated_at": stamp()}
+        await store().put("calls", code, row)
+        return row
+
     @app.get("/customers/{customer_id}/history")
     async def history(customer_id: str):
         await found("customers", customer_id, "No such customer.")
         at = app.state.clock()
         refunds = [refund_view(row, at) for row in await store().find("refunds", "customer_id", customer_id)]
         tickets = await store().find("tickets", "customer_id", customer_id)
-        return {"refunds": newest_first(refunds, "created_at"), "tickets": newest_first(tickets, "created_at")}
+        calls = await store().find("calls", "customer_id", customer_id)
+        return {"refunds": newest_first(refunds, "created_at"), "tickets": newest_first(tickets, "created_at"),
+                "calls": newest_first(calls, "started_at")}
 
     @app.post("/sandbox/orders", status_code=201)
     async def new_sandbox_order(body: NewSandboxOrder):

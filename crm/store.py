@@ -7,7 +7,7 @@ from pathlib import Path
 from .orders import seeded_order
 
 DATA = Path(__file__).resolve().parents[1] / "data"
-KINDS = ("customers", "orders", "refunds", "tickets")
+KINDS = ("customers", "orders", "refunds", "tickets", "calls")
 
 
 def seed_rows():
@@ -35,6 +35,9 @@ class MemoryStore:
                 return False
             self.rows[kind][key] = copy.deepcopy(row)
             return True
+
+    async def put(self, kind, key, row):
+        self.rows[kind][key] = copy.deepcopy(row)
 
     async def find(self, kind, field=None, value=None):
         return [copy.deepcopy(row) for row in self.rows[kind].values() if field is None or row.get(field) == value]
@@ -71,6 +74,9 @@ class FirestoreStore:
             return True
         except AlreadyExists:
             return False
+
+    async def put(self, kind, key, row):
+        await self.collection(kind).document(key).set(row, timeout=5)
 
     async def find(self, kind, field=None, value=None):
         from google.cloud.firestore import FieldFilter

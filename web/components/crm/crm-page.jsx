@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { LoaderCircle, Plus, RotateCw } from 'lucide-react';
+import { ChevronRight, LoaderCircle, Plus, RotateCw } from 'lucide-react';
 import { AppHeader } from '@/components/app-header';
 import { EnterpriseSwitch } from '@/components/enterprise-switch';
 import { KeyForm } from '@/components/key-form';
@@ -80,6 +80,130 @@ function Table({ title, empty, columns, rows }) {
   </section>;
 }
 
+const OUTCOME = {
+  resolved: 'Resolved', refund_requested: 'Refund requested', escalated: 'Escalated', follow_up: 'Follow-up',
+  no_conversation: 'No conversation',
+};
+const SPEAKER = { customer: 'Customer', rep: 'Rep' };
+
+/** A list whose rows open inline to show their details. Open rows stay open through the 10 s refresh. */
+function Expandable({ title, empty, items, summary, detail }) {
+  const [open, setOpen] = useState(() => new Set());
+  const toggle = key => setOpen(current => {
+    const next = new Set(current);
+    if (!next.delete(key)) next.add(key);
+    return next;
+  });
+  return <section className="flex flex-col gap-2">
+    <h3 className="text-xs font-medium text-muted-foreground">{title}</h3>
+    {items.length ? <ul className="divide-y overflow-hidden rounded-lg border">
+      {items.map(item => {
+        const expanded = open.has(item.key);
+        return <li key={item.key}>
+          <button type="button" aria-expanded={expanded} onClick={() => toggle(item.key)}
+            className="flex w-full items-center gap-3 px-3 py-2 text-left text-sm outline-none transition-colors hover:bg-muted/50 focus-visible:bg-muted/50 focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-inset">
+            <ChevronRight aria-hidden="true" className={cn('size-4 shrink-0 text-muted-foreground transition-transform', expanded && 'rotate-90')} />
+            {summary(item.value)}
+          </button>
+          {expanded && <div className="border-t bg-muted/30 px-3 py-3 sm:px-10">{detail(item.value)}</div>}
+        </li>;
+      })}
+    </ul> : <p className="text-sm text-muted-foreground">{empty}</p>}
+  </section>;
+}
+
+function LiveDot({ live }) {
+  return <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+    <span className={cn('size-1.5 rounded-full', live ? 'animate-pulse bg-destructive' : 'bg-muted-foreground/50')} />
+    {live ? 'Live' : 'Ended'}
+  </span>;
+}
+
+function Conversation({ turns }) {
+  if (!turns.length) return <p className="text-sm text-muted-foreground">Nothing said yet.</p>;
+  return <ol className="flex flex-col gap-2.5">
+    {turns.map((turn, index) => <li key={index} className="text-sm">
+      <p className="text-xs text-muted-foreground">{SPEAKER[turn.speaker]} · {turn.language} · {when.format(new Date(turn.at))}</p>
+      <p lang={turn.language}>{turn.text}</p>
+      {turn.translation && <p className="text-muted-foreground">{turn.translation}</p>}
+    </li>)}
+  </ol>;
+}
+
+function Facts({ rows }) {
+  return <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
+    {rows.map(([term, value]) => <div key={term} className="contents">
+      <dt className="text-muted-foreground">{term}</dt><dd className="min-w-0 break-words">{value}</dd>
+    </div>)}
+  </dl>;
+}
+
+function CallSummary({ call }) {
+  const last = call.turns.at(-1);
+  return <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-0.5">
+    <LiveDot live={call.status === 'live'} />
+    <span className="whitespace-nowrap text-muted-foreground">{when.format(new Date(call.started_at))}</span>
+    <span className="whitespace-nowrap">{call.languages.join(' ⇄ ')}</span>
+    {call.outcome && <span className="whitespace-nowrap">{OUTCOME[call.outcome] ?? label(call.outcome)}</span>}
+    {call.ticket_id && <span className="whitespace-nowrap font-mono text-xs">{call.ticket_id}</span>}
+    {last && <span className="min-w-0 basis-full truncate text-muted-foreground">{last.translation || last.text}</span>}
+  </span>;
+}
+
+function CallDetail({ call }) {
+  return <div className="flex flex-col gap-3">
+    <p className="font-mono text-xs text-muted-foreground">Call {call.code} · {call.turns.length} lines</p>
+    <Conversation turns={call.turns} />
+  </div>;
+}
+
+function TicketSummary({ ticket }) {
+  return <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-0.5">
+    <span className="whitespace-nowrap font-mono text-xs">{ticket.id}</span>
+    <span className="min-w-0 truncate">{ticket.title}</span>
+    <span className="whitespace-nowrap text-muted-foreground">{ticket.team} · {ticket.priority}</span>
+    <span className="ml-auto"><Status value={ticket.status} /></span>
+  </span>;
+}
+
+function TicketDetail({ ticket, customer, orders, calls }) {
+  const call = ticket.call_code && calls.find(item => item.code === ticket.call_code);
+  const linked = ticket.orders.map(id => orders.find(order => order.id === id) ?? { id });
+  return <div className="grid gap-5 lg:grid-cols-2">
+    <div className="flex flex-col gap-4">
+      <section className="flex flex-col gap-1.5">
+        <h4 className="text-xs font-medium text-muted-foreground">Customer</h4>
+        <Facts rows={[['Name', customer.name], ['ID', <span key="id" className="font-mono">{customer.id}</span>],
+          ['City', customer.city], ['Tier', customer.tier], ['Language', customer.language]]} />
+      </section>
+      <section className="flex flex-col gap-1.5">
+        <h4 className="text-xs font-medium text-muted-foreground">Ticket</h4>
+        <Facts rows={[['Team', ticket.team], ['Priority', ticket.priority], ['SLA', `${ticket.sla_hours} hours`],
+          ['Status', <Status key="s" value={ticket.status} />], ['Created', when.format(new Date(ticket.created_at))]]} />
+      </section>
+      {linked.length > 0 && <section className="flex flex-col gap-1.5">
+        <h4 className="text-xs font-medium text-muted-foreground">Orders</h4>
+        <ul className="flex flex-col gap-1 text-sm">{linked.map(order => <li key={order.id} className="flex flex-wrap gap-x-3">
+          <span className="font-mono">{order.id}</span>
+          {order.item && <span>{order.item}</span>}
+          {order.amount_inr != null && <span className="font-mono tabular-nums">{rupees(order.amount_inr)}</span>}
+          {order.status && <Status value={order.status} />}
+        </li>)}</ul>
+      </section>}
+    </div>
+    <div className="flex flex-col gap-4">
+      <section className="flex flex-col gap-1.5">
+        <h4 className="text-xs font-medium text-muted-foreground">The query</h4>
+        <p className="whitespace-pre-line text-sm">{ticket.summary || 'No summary.'}</p>
+      </section>
+      {call && <section className="flex flex-col gap-1.5">
+        <h4 className="text-xs font-medium text-muted-foreground">Call {call.code}</h4>
+        <Conversation turns={call.turns} />
+      </section>}
+    </div>
+  </div>;
+}
+
 function NewOrder({ customerId, onCreate }) {
   const [scenario, setScenario] = useState(SCENARIOS[0][0]);
   const [state, setState] = useState({ busy: false, error: '' });
@@ -110,7 +234,7 @@ function claimCells(claim) {
 }
 
 function Account({ account, onCreate, enterprise }) {
-  const { customer, orders, refunds, tickets } = account;
+  const { customer, orders, refunds, tickets, calls = [] } = account;
   const insurance = isInsurance(enterprise);
   return <article className="flex flex-col gap-5 border-t pt-6">
     <header className="flex flex-wrap items-start justify-between gap-3">
@@ -120,17 +244,18 @@ function Account({ account, onCreate, enterprise }) {
       </div>
       {!insurance && <NewOrder customerId={customer.id} onCreate={onCreate} />}
     </header>
+    <Expandable title="Calls, newest first" empty="No calls yet." items={calls.map(call => ({ key: call.code, value: call }))}
+      summary={call => <CallSummary call={call} />} detail={call => <CallDetail call={call} />} />
     {insurance
       ? <Table title="Claims · billed, paid, decision" empty="No claims." columns={['font-mono', '', 'text-right font-mono tabular-nums', 'text-right font-mono tabular-nums', '']}
         rows={orders.map(claim => ({ key: claim.id, cells: claimCells(claim) }))} />
       : <Table title="Orders, newest first" empty="No orders." columns={['font-mono', '', 'text-right font-mono tabular-nums', '', 'text-right text-muted-foreground']}
         rows={orders.map(order => ({ key: order.id, cells: [order.id, order.item, rupees(order.amount_inr), <Status key="s" value={order.status} />, when.format(new Date(order.status_at))] }))} />}
-    <div className="grid gap-5 lg:grid-cols-2">
-      <Table title={insurance ? 'Claim reviews' : 'Refunds'} empty={insurance ? 'No claim reviews.' : 'No refunds.'} columns={['font-mono', 'font-mono', 'text-right font-mono tabular-nums', '']}
-        rows={refunds.map(refund => ({ key: refund.id, cells: [refund.id, refund.order_id, rupees(refund.amount_inr), <Status key="s" value={refund.status} />] }))} />
-      <Table title="Tickets" empty="No tickets." columns={['font-mono', '', 'text-muted-foreground', '']}
-        rows={tickets.map(ticket => ({ key: ticket.id, cells: [ticket.id, ticket.title, `${ticket.team} · ${ticket.priority}`, <Status key="s" value={ticket.status} />] }))} />
-    </div>
+    <Table title={insurance ? 'Claim reviews' : 'Refunds'} empty={insurance ? 'No claim reviews.' : 'No refunds.'} columns={['font-mono', 'font-mono', 'text-right font-mono tabular-nums', '']}
+      rows={refunds.map(refund => ({ key: refund.id, cells: [refund.id, refund.order_id, rupees(refund.amount_inr), <Status key="s" value={refund.status} />] }))} />
+    <Expandable title="Tickets" empty="No tickets." items={tickets.map(ticket => ({ key: ticket.id, value: ticket }))}
+      summary={ticket => <TicketSummary ticket={ticket} />}
+      detail={ticket => <TicketDetail ticket={ticket} customer={customer} orders={orders} calls={calls} />} />
   </article>;
 }
 
@@ -166,10 +291,8 @@ export default function CrmPage() {
               <div>
                 <p className="text-sm text-muted-foreground">{enterprise?.name} CRM sandbox · {insurance ? 'policyholders and claims' : 'live order status'} · updates every 10 seconds</p>
                 <h1 className="mt-1 text-2xl font-semibold tracking-tight sm:text-3xl">
-                  {insurance ? 'Policyholders, claims, claim reviews and tickets' : 'Customers, orders, refunds and tickets'}</h1>
-                <p className="mt-2 max-w-2xl text-sm text-muted-foreground">{insurance
-                  ? 'Claim reviews and tickets appear here when a rep raises them on a call.'
-                  : <>Refunds and tickets appear here when a rep files them on a call. A new demo order becomes the customer&apos;s latest, so the next call starts from it.</>}</p>
+                  {insurance ? 'Policyholders, calls, claims and tickets' : 'Customers, calls, orders and tickets'}</h1>
+                <p className="mt-2 max-w-2xl text-sm text-muted-foreground">Each call shows here while it is live, with personal details hidden. Open a call or ticket for the full conversation.{!insurance && <> A new demo order becomes the customer&apos;s latest, so the next call starts from it.</>}</p>
               </div>
               <Button variant="outline" size="sm" className="ml-auto" onClick={reload}><RotateCw />Refresh</Button>
             </div>

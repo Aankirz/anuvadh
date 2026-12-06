@@ -112,5 +112,41 @@ class Records(CrmCase):
         self.assertEqual(response.status_code, 422)
 
 
+class Calls(CrmCase):
+    def call(self, code="ABCDEFGH", **changes):
+        body = {
+            "customer_id": "QB-C101", "started_at": "2026-12-06T12:00:00+05:30", "status": "live",
+            "languages": ["en-IN", "kn-IN"],
+            "turns": [{"speaker": "customer", "language": "kn-IN", "text": "ನನ್ನ ಆರ್ಡರ್ QB-1042 ಬಂದಿಲ್ಲ",
+                       "translation": "My order QB-1042 has not come", "at": "2026-12-06T12:00:05+05:30"}],
+            **changes,
+        }
+        return self.client.put(f"/calls/{code}", json=body)
+
+    def test_a_live_call_shows_in_the_customers_history_and_is_updated_in_place(self):
+        self.ok(self.call())
+        self.ok(self.call(status="ended", outcome="refund_requested", ticket_id="TCK-1A2B3C"))
+        calls = self.ok(self.client.get("/customers/QB-C101/history"))["calls"]
+        self.assertEqual([(row["code"], row["status"], row["outcome"]) for row in calls],
+                         [("ABCDEFGH", "ended", "refund_requested")])
+        self.assertEqual(calls[0]["turns"][0]["translation"], "My order QB-1042 has not come")
+
+    def test_calls_are_newest_first(self):
+        self.ok(self.call("AAAAAAAA"))
+        self.ok(self.call("BBBBBBBB", started_at="2026-12-06T13:00:00+05:30"))
+        calls = self.ok(self.client.get("/customers/QB-C101/history"))["calls"]
+        self.assertEqual([row["code"] for row in calls], ["BBBBBBBB", "AAAAAAAA"])
+
+    def test_a_call_for_an_unknown_customer_is_rejected(self):
+        self.assertEqual(self.call(customer_id="QB-C999").status_code, 404)
+
+    def test_a_call_cannot_move_to_another_customer(self):
+        self.ok(self.call())
+        self.assertEqual(self.call(customer_id="QB-C102").status_code, 409)
+
+    def test_an_unknown_status_is_rejected(self):
+        self.assertEqual(self.call(status="paused").status_code, 422)
+
+
 if __name__ == "__main__":
     unittest.main()
