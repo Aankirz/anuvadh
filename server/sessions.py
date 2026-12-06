@@ -1,15 +1,12 @@
 import asyncio
 import copy
 import hashlib
-import re
 import secrets
 from datetime import datetime, timedelta, timezone
 
 from fastapi import HTTPException
 
-from .intents import Intent
-
-CORRECTION = re.compile(r"\b(?:i meant|i mean|meant to say|wrong order|not that one|sorry,? (?:it's|it is))\b")
+from .intents import Intent, corrects_order
 
 SESSION_SECONDS = 30 * 60
 MAX_TURNS = 200
@@ -117,8 +114,8 @@ def complete_lookup(session, turn_id, result):
     # Every verified order stays on the call record, even after later turns move the lookup on.
     found = [item["data"]["id"] for item in result.get("evidence", []) if item["kind"] == "order"]
     said = next((turn.get("text", "") for turn in session["turns"] if turn["id"] == turn_id), "")
-    if found and CORRECTION.search(said.casefold()):
-        session["orders"] = []  # "Sorry, I meant QB-0936": the earlier order was a slip, not a second complaint.
+    if found and corrects_order(said):
+        session["orders"] = []
     orders = session.setdefault("orders", [])
     for item in result.get("evidence", []):
         if item["kind"] == "order" and item["data"]["id"] not in orders:

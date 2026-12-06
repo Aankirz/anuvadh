@@ -27,8 +27,9 @@ WITHDRAW_PHRASES = (
     "don't escalate", "do not escalate", "no need to escalate", "don't want to escalate",
     "do not want to escalate", "don't want this escalated", "cancel the escalation", "withdraw my escalation",
 )
-# Speech-to-Text often mishears "escalate" in Hindi; the last two spellings are those mishearings.
-HINDI_ESCALATE = ("एस्केलेट", "एस्कलेट", "इस्केलेट", "इस ग्रेट", "रेस्पिरेट")
+HINDI_ESCALATE = ("एस्केलेट", "एस्कलेट", "इस्केलेट")
+# Speech-to-Text mishearings of "escalate" in Hindi: only trusted next to a "don't" word.
+HINDI_ESCALATE_MISHEARD = ("इस ग्रेट", "रेस्पिरेट")
 DECLINED_REFUND = (
     "refund नहीं", "रिफंड नहीं", "रिफंड नहीं चाहिए", "don't want a refund", "do not want a refund",
     "no refund", "ಮರುಪಾವತಿ ಬೇಡ", "రీఫండ్ వద్దు",
@@ -38,7 +39,9 @@ REFUND_WORDS = (
     "refund", "money back", "paisa wapas", "पैसे वापस", "पैसे परत", "रिफंड", "ଟଙ୍କା ଫେରସ୍ତ", "ରିଫଣ୍ଡ", "ಮರುಪಾವತಿ", "ಹಣ ವಾಪಸ್", "ರೀಫಂಡ್",
     "రీఫండ్", "డబ్బు తిరిగి", "డబ్బులు తిరిగి",
 )
-ESCALATION_WORDS = ("escalat", "supervisor", "सुपरवाइजर", "सुपरवाइज़र", "एस्केलेट")
+ESCALATION_WORDS = ("escalat", "supervisor", "सुपरवाइजर", "सुपरवाइज़र", *HINDI_ESCALATE)
+# "Sorry, I meant QB-0936": the earlier order was a slip, not a second complaint.
+CORRECTION = re.compile(r"\b(?:i meant|i mean|meant to say|wrong order|not that one|sorry,? (?:it's|it is))\b")
 TIMING_WORDS = ("when", "how long", "how many days", "कब", "kab", "ಯಾವಾಗ", "ఎప్పుడు")
 ORDER_NUMBER_QUESTION = re.compile(
     r"\b(?:what(?:'s| is)|tell me|give me|show me|find my)\b.*\border (?:number|id)\b"
@@ -71,23 +74,44 @@ def last_order_id(text):
     return order_id(found[-1]) if found else None
 
 
+def normalized(text):
+    return text.casefold().replace("’", "'")
+
+
+def withdraws_escalation(text):
+    text = normalized(text)
+    return any(phrase in text for phrase in WITHDRAW_PHRASES) or (
+        ("नहीं" in text or "मत" in text) and any(word in text for word in HINDI_ESCALATE + HINDI_ESCALATE_MISHEARD)
+    )
+
+
+def asks_for_supervisor(text):
+    return not withdraws_escalation(text) and any(word in normalized(text) for word in ESCALATION_WORDS)
+
+
+def declines_refund(text):
+    return any(phrase in normalized(text) for phrase in DECLINED_REFUND)
+
+
+def corrects_order(text):
+    return bool(CORRECTION.search(normalized(text)))
+
+
 def keyword_intent(text):
-    normalized = text.casefold().replace("’", "'")
-    if any(phrase in normalized for phrase in WITHDRAW_PHRASES) or (
-        ("नहीं" in normalized or "मत" in normalized) and any(word in normalized for word in HINDI_ESCALATE)
-    ):
+    if withdraws_escalation(text):
         return Intent.WITHDRAW_ESCALATION
-    if ORDER_NUMBER_QUESTION.search(normalized) or (
-        "ऑर्डर नंबर" in normalized and any(word in normalized for word in HINDI_ORDER_NUMBER_ASKS)
+    said = normalized(text)
+    if ORDER_NUMBER_QUESTION.search(said) or (
+        "ऑर्डर नंबर" in said and any(word in said for word in HINDI_ORDER_NUMBER_ASKS)
     ):
         return Intent.ORDER_NUMBER
-    delivery = DELIVERY_QUESTION.search(normalized) or any(word in normalized for word in DELIVERY_WORDS)
-    if any(phrase in normalized for phrase in DECLINED_REFUND):
+    delivery = DELIVERY_QUESTION.search(said) or any(word in said for word in DELIVERY_WORDS)
+    if declines_refund(text):
         return Intent.CHECK_DELIVERY if delivery else None
-    if any(word in normalized for word in ESCALATION_WORDS):
+    if any(word in said for word in ESCALATION_WORDS):
         return Intent.REVIEW_ESCALATION
-    if any(word in normalized for word in REFUND_WORDS):
-        timing = any(word in normalized for word in TIMING_WORDS)
+    if any(word in said for word in REFUND_WORDS):
+        timing = any(word in said for word in TIMING_WORDS)
         return Intent.REFUND_STATUS if timing else Intent.CHECK_REFUND
     return Intent.CHECK_DELIVERY if delivery else None
 
