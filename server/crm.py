@@ -3,6 +3,7 @@
 Lookups run during the call, so every request has a short timeout. A CRM failure while filing a refund or ticket
 never loses it: the record stays in the call with crm_status "failed".
 """
+import asyncio
 import logging
 from urllib.parse import quote
 
@@ -54,6 +55,16 @@ class CrmEvidence:
         orders = await self.get(f"/customers/{segment(customer_id)}/orders") or []
         order = next((row for row in orders if row["id"] == requested), None) if requested else next(iter(orders), None)
         return order and {key: order[key] for key in ORDER_FIELDS}
+
+    async def account(self, customer):
+        """Everything the CRM holds for one customer, for the CRM page."""
+        orders, history = await asyncio.gather(
+            self.get(f"/customers/{segment(customer['id'])}/orders"), self.get(f"/customers/{segment(customer['id'])}/history"),
+        )
+        return {"customer": customer, "orders": orders or [], **(history or {"refunds": [], "tickets": []})}
+
+    async def new_order(self, customer_id, scenario):
+        return await self.post("/sandbox/orders", {"customer_id": customer_id, "scenario": scenario})
 
     async def policies(self, query):
         return await self.policy_source.policies(query)

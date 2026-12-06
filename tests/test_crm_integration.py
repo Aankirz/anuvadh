@@ -115,6 +115,28 @@ class FilesInTheCrm(CrmCall):
         self.assertNotIn("QB-1042", [item["data"]["id"] for item in evidence if item["kind"] == "order"])
 
 
+class CrmPage(CrmCall):
+    def test_the_crm_page_lists_customers_with_orders_refunds_and_tickets(self):
+        rep, customer = self.open_call("QB-C101")
+        self.say(rep, customer, "My order QB-1042 never arrived, I want a refund")
+        self.act(rep)
+        accounts = self.client.get("/api/crm").json()["customers"]
+        lakshmi = next(account for account in accounts if account["customer"]["id"] == "QB-C101")
+        self.assertIn("QB-1042", [order["id"] for order in lakshmi["orders"]])
+        self.assertEqual(len(lakshmi["refunds"]) + len(lakshmi["tickets"]), 1)
+
+    def test_a_demo_order_becomes_the_customers_latest(self):
+        created = self.client.post("/api/crm/orders", json={"customer_id": "QB-C101", "scenario": "on_the_way"})
+        self.assertEqual(created.status_code, 201, created.text)
+        latest = self.client.get("/api/crm").json()["customers"]
+        orders = next(a for a in latest if a["customer"]["id"] == "QB-C101")["orders"]
+        self.assertEqual(orders[0]["id"], created.json()["id"])
+
+    def test_an_unknown_scenario_is_rejected(self):
+        response = self.client.post("/api/crm/orders", json={"customer_id": "QB-C101", "scenario": "free_food"})
+        self.assertEqual(response.status_code, 422)
+
+
 class CrmDown(CrmCall):
     transport = DownTransport()
 
@@ -125,6 +147,9 @@ class CrmDown(CrmCall):
         self.assertEqual((record["kind"], record["crm_status"]), ("refund", "failed"))
         self.assertNotIn("crm_id", record)
         self.assertEqual(self.view(rep)["case_actions"], [record])
+
+    def test_the_crm_page_says_the_crm_did_not_answer(self):
+        self.assertEqual(self.client.get("/api/crm").status_code, 502)
 
     def test_the_wrap_up_is_saved_when_the_crm_is_down(self):
         rep, customer = self.open_call_offline()
