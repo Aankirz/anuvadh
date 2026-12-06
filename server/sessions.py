@@ -13,6 +13,9 @@ CORRECTION = re.compile(r"\b(?:i meant|i mean|meant to say|wrong order|not that 
 
 SESSION_SECONDS = 30 * 60
 MAX_TURNS = 200
+# A call is one Firestore document (1 MiB cap). Indic text is 3 bytes a character, so 150,000 characters
+# stays under about 450 KB and leaves room for the lookup. A real 200-turn call is nearer 50,000.
+MAX_CALL_CHARS = 150_000
 
 
 def now():
@@ -83,7 +86,8 @@ def append_turn(session, token, turn):
         raise HTTPException(409, "This call has ended.")
     if any(previous["id"] == turn["id"] for previous in session["turns"]):
         return None
-    if len(session["turns"]) >= MAX_TURNS:
+    stored = sum(len(previous.get("text", "")) for previous in session["turns"])
+    if len(session["turns"]) >= MAX_TURNS or stored + len(turn.get("text", "")) > MAX_CALL_CHARS:
         raise HTTPException(409, "This call reached the turn limit. Start a new call.")
     session["turns"].append(turn)
     session["pending_lookup"] = {"turn_id": turn["id"], "speaker": turn["speaker"]}

@@ -392,3 +392,11 @@ class TurnLimit(WrapUpFlow):
                                     json={"id": str(uuid4()), "language": "en-IN", "text": "one more"})
         self.assertEqual(response.status_code, 409)
         self.assertIn("turn limit", response.json()["detail"])
+
+    def test_a_call_too_large_to_store_asks_for_a_new_call(self):
+        rep, customer = self.open_call("QB-C101")
+        for index in range(125):
+            self.say(rep, customer, "ಬ" * 1200, "kn-IN")
+        response = self.client.post(f"/api/calls/{rep['code']}/turns", headers=self.auth(customer),
+                                    json={"id": str(uuid4()), "language": "kn-IN", "text": "ಬ" * 1200})
+        self.assertEqual(response.status_code, 409)
