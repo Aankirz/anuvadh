@@ -151,6 +151,26 @@ class InsuranceDesk(unittest.TestCase):
                 self.say(customer, amount_answer)
                 self.assertEqual(self.view(rep)["lookup"]["intent"], topic)
 
+    def test_suggested_replies_follow_the_demo_script(self):
+        rep, customer = self.pair("SH-C201")
+        reply = lambda: self.view(rep)["lookup"]["reply_draft"]
+        self.say(customer, SCRIPT[2][0])
+        self.assertTrue(reply().endswith("Before she was admitted, were any tests or scans done?"))
+        self.say(customer, SCRIPT[3][0])
+        self.assertIn("How much did you pay for them in total?", reply())
+        self.say(customer, "सगळं मिळून सोळा हजार रुपये झाले.")
+        self.assertEqual(reply(), "After your 20% share, that is ₹12,800 more for you. "
+                                  "And did she come to the hospital by ambulance?")
+        self.say(customer, SCRIPT[5][0])
+        self.say(customer, "आतापर्यंत तेरा हजार शंभर रुपये गेले.")
+        lookup = self.view(rep)["lookup"]
+        self.client.post(f"/api/calls/{rep['code']}/actions", headers={"Authorization": f"Bearer {rep['token']}"},
+                         json={**lookup["available_actions"][0], "turn_id": lookup["turn_id"],
+                               "delivery_verified": True, "payment_verified": True})
+        self.assertIn("That is ₹47,014 more. I have raised one claim review", reply())
+        self.say(customer, SCRIPT[7][0])
+        self.assertIn("the total paid becomes ₹1,48,880 instead of ₹1,01,866", reply())
+
     def test_the_closing_thank_you_looks_nothing_up(self):
         rep, customer = self.pair("SH-C201")
         self.say(customer, SCRIPT[7][0])

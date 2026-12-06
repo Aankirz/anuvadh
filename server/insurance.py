@@ -4,6 +4,7 @@ The claim audit is fixed arithmetic over the claim record (data/claims.json), ne
 claim always gives the same answer on a live demo. Gemini only helps pick the topic when no keyword matched.
 """
 import json
+import re
 from datetime import date
 from pathlib import Path
 
@@ -68,6 +69,19 @@ def rupees(amount):
 
 def day(value):
     return date.fromisoformat(value).strftime("%-d %b %Y")
+
+
+def long_day(value):
+    """The date as the rep says it: "3 January 2027"."""
+    return date.fromisoformat(value).strftime("%-d %B %Y")
+
+
+# The customer gave a sum ("सोळा हजार", "2,500", "two thousand"), so the rep can work out what comes back.
+AMOUNT = re.compile(r"\d|हजार|लाख|रुपय|रुपये|रुपए|thousand|lakh|rupee|₹", re.IGNORECASE)
+
+
+def mentions_amount(text):
+    return bool(AMOUNT.search(text))
 
 
 def audit(row):
@@ -137,4 +151,4 @@ async def insurance_lookup(store, customer_id, turns, classify=None):
     if row is None or "claim" not in row:
         return {"status": "ready", "evidence": [], "intent": Intent.CONFIRM_ORDER, "missing_order": True,
                 "domain": "insurance", **({"unknown_order": requested} if requested else {})}
-    return topic_facts(topic, await store.customer(customer_id), row)
+    return {**topic_facts(topic, await store.customer(customer_id), row), "said_amount": mentions_amount(turn["text"])}
