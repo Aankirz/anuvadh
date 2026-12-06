@@ -381,3 +381,14 @@ class CustomerCanRejoin(WrapUpFlow):
         response = self.client.post(f"/api/calls/{rep['code']}/leave", headers={"Authorization": "Bearer " + "x" * 40})
         self.assertEqual(response.status_code, 403)
         self.assertEqual(self.join(rep["code"]).status_code, 409)
+
+
+class TurnLimit(WrapUpFlow):
+    def test_a_call_takes_200_turns_then_asks_for_a_new_call(self):
+        rep, customer = self.open_call("QB-C101")
+        for index in range(200):
+            self.say(rep, rep if index % 2 else customer, f"turn {index}")
+        response = self.client.post(f"/api/calls/{rep['code']}/turns", headers=self.auth(customer),
+                                    json={"id": str(uuid4()), "language": "en-IN", "text": "one more"})
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("turn limit", response.json()["detail"])
