@@ -10,12 +10,16 @@ from urllib.parse import quote
 import httpx
 
 from .intents import Intent
+from .sessions import languages
 from .wrapup import INTENT_LABELS, TICKET_ROUTES
 
 logger = logging.getLogger(__name__)
 CRM_TIMEOUT_SECONDS = 2
 ORDER_FIELDS = ("id", "customer_id", "placed_at", "status", "status_at", "amount_inr", "item")
 PENDING, CREATED, FAILED = "pending", "created", "failed"
+# The CRM's own limits for a call log (crm/main.py).
+MAX_LOGGED_TURNS = 200
+MAX_LOGGED_CHARS = 2000
 
 
 def segment(value):
@@ -44,6 +48,11 @@ class CrmEvidence:
         response.raise_for_status()
         return response.json()
 
+    async def put(self, path, payload):
+        response = await self.client.put(path, json=payload)
+        response.raise_for_status()
+        return response.json()
+
     async def customers(self):
         return await self.get("/customers")
 
@@ -61,7 +70,8 @@ class CrmEvidence:
         orders, history = await asyncio.gather(
             self.get(f"/customers/{segment(customer['id'])}/orders"), self.get(f"/customers/{segment(customer['id'])}/history"),
         )
-        return {"customer": customer, "orders": orders or [], **(history or {"refunds": [], "tickets": []})}
+        return {"customer": customer, "orders": orders or [], "calls": [],
+                **(history or {"refunds": [], "tickets": []})}
 
     async def new_order(self, customer_id, scenario):
         return await self.post("/sandbox/orders", {"customer_id": customer_id, "scenario": scenario})
@@ -107,6 +117,55 @@ async def file_ticket(crm, code, customer_id, ticket):
     payload = {key: ticket[key] for key in ("team", "priority", "sla_hours", "title", "orders")}
     payload["summary"] = "\n\n".join(filter(None, (ticket["summary"], ticket.get("notes"))))
     return await filed(crm.post("/tickets", {**payload, "customer_id": customer_id, "call_code": code}), "ticket")
+
+
+def call_entry(session, texts, translations, started_at):
+    """The call as the CRM keeps it. `texts` and `translations` are the turns' words with personal data hidden."""
+    record = session.get("wrapup") or {}
+    turns = [
+        {"speaker": turn["speaker"], "language": turn["language"], "text": text[:MAX_LOGGED_CHARS],
+         "translation": (translated or None) and translated[:MAX_LOGGED_CHARS], "at": turn["at"]}
+        for turn, text, translated in zip(session["turns"], texts, translations)
+    ]
+    spoken = languages(session)
+    return {
+        "customer_id": session["customer_id"], "started_at": started_at,
+        "status": "ended" if record else "live",
+        "languages": list(dict.fromkeys((spoken["rep"], spoken["customer"]))),
+        "turns": turns[-MAX_LOGGED_TURNS:], "outcome": record.get("outcome"),
+        "ticket_id": (record.get("ticket") or {}).get("crm_id"),
+    }
+
+
+class CallLog:
+    """Keeps each call's log in the CRM current, in the background. A slow or failed CRM never touches the call.
+
+    At most one write is in flight per call; updates that arrive meanwhile collapse into one more write of the
+    latest state, so a burst of turns costs two writes, not one per turn."""
+
+    def __init__(self, crm, read):
+        self.crm, self.read = crm, read  # read(code) -> the call's entry, or None if it is gone
+        self.running, self.again = {}, set()
+
+    def push(self, code):
+        if code in self.running:
+            self.again.add(code)
+            return
+        self.running[code] = asyncio.create_task(self.write(code))
+
+    async def write(self, code):
+        try:
+            while True:
+                self.again.discard(code)
+                try:
+                    if entry := await self.read(code):
+                        await self.crm.put(f"/calls/{segment(code)}", entry)
+                except Exception as error:  # noqa: BLE001 - the call goes on without its CRM log
+                    logger.warning("CRM call log failed (%s)", type(error).__name__)
+                if code not in self.again:
+                    return
+        finally:
+            self.running.pop(code, None)
 
 
 def attach(record, fields):

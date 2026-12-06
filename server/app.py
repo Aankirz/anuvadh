@@ -16,14 +16,14 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from .crm import PENDING, CrmEvidence, attach, file_case_action, file_ticket
+from .crm import PENDING, CallLog, CrmEvidence, attach, call_entry, file_case_action, file_ticket
 from .evidence import GoogleEvidence, SampleEvidence, VertexPolicies
 from .guidance import advise, record_case_action
 from .insights import insights
 from .metrics import Meter, add_usage
 from .intents import LANGUAGES
 from .lookup import keyword_search, lookup
-from .privacy import GoogleMasker, masked_record, regex_masker
+from .privacy import GoogleMasker, masked_record, masked_texts, regex_mask, regex_masker
 from .sessions import (
     FirestoreSessions, MemorySessions, append_turn, attach_translation, authorize, complete_lookup, join_session,
     languages, listener_language, new_session, now, release_customer, set_language, signal_voice, voice_view,
@@ -64,7 +64,32 @@ def use_evidence(state, evidence, fallback):
     """Where lookups read customers, orders and policies. A CRM source also receives refunds and tickets."""
     state.evidence = evidence
     state.crm = evidence if isinstance(evidence, CrmEvidence) else None
+    state.call_log = CallLog(state.crm, crm_call_entry) if state.crm else None
     state.lookup = partial(lookup, evidence, fallback)
+
+
+async def crm_call_entry(code):
+    """The call for the CRM's call log. While it is live each turn gets the regex mask (instant, no extra
+    requests); after wrap-up the CRM gets the saved record's DLP + Gemini masked words."""
+    session = await app.state.sessions.get(code)
+    if not session:
+        return None
+    customer = await app.state.evidence.customer(session["customer_id"])
+    names = [(customer or {}).get("name")]
+    translations = [((turn.get("translation") or {}).get("text") or "") for turn in session["turns"]]
+    record = session.get("wrapup")
+    if record and "masked_by" in record:
+        texts = [turn["text"] for turn in record["turns"]]
+        translations, _ = await masked_texts(translations, app.state.mask, names)
+    else:
+        texts = [regex_mask(turn["text"], names) for turn in session["turns"]]
+        translations = [regex_mask(text, names) for text in translations]
+    return call_entry(session, texts, translations, session.get("created_at") or now().isoformat())
+
+
+def log_call(code):
+    if app.state.call_log:
+        app.state.call_log.push(code)
 
 
 def crm_evidence(policies):
@@ -243,7 +268,9 @@ async def create_call(body: CreateCall):
     token = secrets.token_urlsafe(32)
     while True:
         code = "".join(secrets.choice(CODE_ALPHABET) for _ in range(CODE_LENGTH))
-        if await app.state.sessions.create(code, new_session(customer["id"], customer["language"], token)):
+        session = {**new_session(customer["id"], customer["language"], token), "created_at": now().isoformat()}
+        if await app.state.sessions.create(code, session):
+            log_call(code)
             return {"code": code, "token": token, "language": "en-IN", "customer": customer}
 
 
@@ -270,6 +297,8 @@ async def save_turn(code, token, body):
         "language": body.language, "text": body.text.strip(), "at": now().isoformat(),
     }
     request = await app.state.sessions.change(code, lambda session: append_turn(session, token, turn))
+    if request is not None:
+        log_call(code)
     return turn["id"], request
 
 
@@ -296,6 +325,7 @@ async def run_translation(code, turn_id, request):
         return
     result = await app.state.translate_turn(turn["text"], turn["language"], target, session.get("orders", []))
     await app.state.sessions.change(code, lambda current: attach_translation(current, turn_id, result))
+    log_call(code)
 
 
 @app.post("/api/calls/{code}/turns")
@@ -396,6 +426,7 @@ async def save_wrapup(code: str, body: WrapUp, authorization: TokenHeader = None
         fields = await file_ticket(app.state.crm, code, session["customer_id"], record["ticket"])
         record = await app.state.sessions.change(code, lambda current: attach_ticket(current, record, fields))
     await app.state.sessions.save_history(record)
+    log_call(code)
     return {**record, "saved": True, "outcomes": OUTCOMES}
 
 
