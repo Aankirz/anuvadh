@@ -1,7 +1,7 @@
 [
   {"id": "room-rent", "title": "Room rent limit", "section": "Policy wording · 4.2",
    "body": "If the room costs more than the daily cap, the extra rent is not paid, and doctor, nursing and procedure charges are reduced in the same ratio as the allowed rent to the actual rent."},
-  {"id": "no-ratio-cut", "title": "No ratio cut on medicines and tests", "section": "IRDAI Master Circular 2024",
+  {"id": "no-ratio-cut", "title": "No ratio cut on medicines and tests", "section": "IRDAI proportionate deduction rules",
    "body": "The room-rent ratio cut may not be applied to pharmacy, consumables, implants, medical devices or diagnostics. A claim cut this way can be reviewed and the difference paid."},
   {"id": "pre-post", "title": "Before and after hospital bills", "section": "Policy wording · 3.3",
    "body": "Medical bills from 30 days before admission and 60 days after discharge for the same illness are covered. They are claimed separately with bills and prescriptions, within 15 days after the 60-day period ends. Day-care procedures such as fluid draining are covered."},
@@ -14,13 +14,13 @@
   {"id": "non-payables", "title": "Non-payable items", "section": "IRDAI standard list",
    "body": "Items on the IRDAI non-payable list, such as gloves, admission kits, diapers and attendant food, are not paid."},
   {"id": "alcohol-exclusion", "title": "Alcohol exclusion (Excl12)", "section": "Policy wording · 7.12",
-   "body": "Treatment of alcoholism is excluded. Courts and the Insurance Ombudsman have held that the insurer must prove alcohol caused the illness; a treating doctor's certificate naming another cause, with reports, should be on file."},
+   "body": "Treatment of alcoholism is excluded. Courts and the Insurance Ombudsman have held that to use this exclusion the insurer must show alcohol caused the illness; a treating doctor's certificate naming another cause, with reports, should be on file."},
   {"id": "documents", "title": "Claim documents", "section": "IRDAI Master Circular 2024",
    "body": "The insurer or TPA must collect hospital documents directly from the hospital. The customer only sends bills they paid themselves. All missing documents must be asked for at one time."},
   {"id": "moratorium", "title": "Five-year rule", "section": "IRDAI Master Circular 2024",
    "body": "After 60 months of continuous cover, a claim cannot be refused for non-disclosure of an earlier illness, except for proven fraud."},
   {"id": "grievance", "title": "Complaints and Ombudsman", "section": "Grievance policy",
-   "body": "Raise a complaint with the grievance cell. If there is no answer in 30 days, or the answer is not acceptable, the customer can go to the Insurance Ombudsman free of cost, within one year of the claim decision, for claims up to ₹50 lakh."},
+   "body": "Raise a complaint with the grievance cell. If there is no answer in 30 days, or the answer is not acceptable, the customer can go to the Insurance Ombudsman free of cost, within one year of the insurer's reply, for claims up to ₹50 lakh."},
   {"id": "schemes", "title": "Government schemes for future treatment", "section": "Public schemes",
    "body": "Everyone aged 70 and above can get the Ayushman Vay Vandana card: ₹5 lakh a year of free, cashless cover at listed hospitals, even with private insurance. In Maharashtra, MJPJAY with PM-JAY gives families with any ration card ₹5 lakh a year, cashless at listed hospitals. These schemes do not pay back bills already paid."}
 ]
