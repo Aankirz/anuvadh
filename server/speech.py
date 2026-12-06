@@ -15,6 +15,12 @@ BASE_HINTS = ("QuickBite", "refund", "supervisor", "delivery", "order")
 # it wrote one of them in place of a different number the caller said in 12 of 20 test calls (bench, 2026-12-06).
 # These describe the shape instead and got every spoken number right (20 of 20, ten languages).
 ORDER_FORMAT_HINTS = ("QB order number", "order QB-", "QB hyphen four digits")
+VOCABULARY = (*BASE_HINTS, *ORDER_FORMAT_HINTS)
+# When Gemini can't make out the audio it sometimes writes its custom vocabulary back as the caption, as a quoted
+# list ("'QuickBite', 'refund', 'supervisor', ..."; production, 2026-12-06). Two or more quoted entries in a row
+# are that list, never something a caller said.
+_QUOTED_WORD = "|".join(re.escape(word) for word in sorted(VOCABULARY, key=len, reverse=True))
+VOCABULARY_ECHO = re.compile(rf"""(?:['"‘“](?:{_QUOTED_WORD})['"’”][,;]?\s*){{2,}}""", re.IGNORECASE)
 TIDY_SECONDS = 3
 FLUSH_SECONDS = 3
 TIDY_PROMPT = """You correct live speech-to-text captions from a food-delivery support call.
@@ -121,12 +127,16 @@ def new_words(heard, final):
     return " ".join(final.split()[len(heard.split()):])
 
 
+def without_vocabulary_echo(text):
+    return VOCABULARY_ECHO.sub("", text or "").strip()
+
+
 def live_config(language):
     from google.genai import types
 
     return types.LiveConnectConfig(response_modalities=["TEXT"], input_audio_transcription=types.AudioTranscriptionConfig(
         language_codes=[SPEECH_LANGUAGE.get(language, language)],
-        custom_vocabulary=[*BASE_HINTS, *ORDER_FORMAT_HINTS],
+        custom_vocabulary=list(VOCABULARY),
         mode="SMART",  # removes "um", false starts and stutters, and writes order numbers as QB-2048
     ))
 
@@ -156,13 +166,14 @@ async def stream_gemini_captions(audio, language, rate, on_interim, on_phrase, *
                     got_any = True
                     content = message.server_content
                     interim = content and content.interim_input_transcription
-                    if interim and interim.text.strip():
+                    if interim and (preview := without_vocabulary_echo(interim.text)):
                         speaking.set()
-                        await on_interim(interim.text.strip())
+                        await on_interim(preview)
                     final = content and content.input_transcription
-                    if final and final.text.strip():
+                    if final and (final.text or "").strip():
                         speaking.clear()
                         text, heard = new_words(heard, final.text.strip()), final.text.strip()
+                        text = without_vocabulary_echo(text)
                         if text:
                             await on_phrase(text)
                         if closing.is_set():

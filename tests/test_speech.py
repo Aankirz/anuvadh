@@ -1,7 +1,10 @@
+import asyncio
 import re
 import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
 
-from server.speech import accept_tidy, live_config, needs_tidy, new_words, recognition_config
+from server.speech import accept_tidy, live_config, needs_tidy, new_words, recognition_config, stream_gemini_captions
 
 
 class CaptionTidy(unittest.TestCase):
@@ -49,3 +52,73 @@ class GeminiCaptions(unittest.TestCase):
         self.assertEqual(config.language_codes, ["hi-IN"])
         self.assertIn("QuickBite", config.custom_vocabulary)
         self.assertFalse([word for word in config.custom_vocabulary if re.search(r"\d", word)])
+
+
+ECHO = "'QuickBite', 'refund', 'supervisor', 'delivery', 'order', 'QB order number', 'order QB-', 'QB hyphen four digits'"
+
+
+def message(interim=None, final=None):
+    text = lambda value: value if value is None else SimpleNamespace(text=value)  # noqa: E731
+    return SimpleNamespace(server_content=SimpleNamespace(
+        interim_input_transcription=text(interim), input_transcription=text(final)))
+
+
+class FakeLive:
+    """A Gemini Live session that answers with the given messages, then waits for the audio to end."""
+
+    def __init__(self, messages):
+        self.messages = messages
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+    async def send_realtime_input(self, **kwargs):
+        pass
+
+    async def receive(self):
+        for item in self.messages:
+            yield item
+        await asyncio.sleep(3600)
+
+
+def caption(messages):
+    """Run the production caption loop against a fake session; return (previews, saved phrases)."""
+    from google import genai
+
+    previews, saved = [], []
+
+    async def audio():
+        await asyncio.sleep(0.05)
+        yield bytes(3200)
+
+    async def on_interim(text):
+        previews.append(text)
+
+    async def on_phrase(text):
+        saved.append(text)
+
+    client = SimpleNamespace(aio=SimpleNamespace(live=SimpleNamespace(connect=lambda **kwargs: FakeLive(messages))))
+    with patch.object(genai, "Client", lambda: client):
+        asyncio.run(stream_gemini_captions(audio(), "en-IN", 16000, on_interim, on_phrase, model="gemini"))
+    return previews, saved
+
+
+class GeminiUnclearAudio(unittest.TestCase):
+    def test_the_vocabulary_list_written_back_as_a_caption_is_not_shown_or_saved(self):
+        previews, saved = caption([message(interim=ECHO), message(final=ECHO),
+                                   message(final=ECHO + " Where is my order?")])
+        self.assertEqual(previews, [])
+        self.assertEqual(saved, ["Where is my order?"])
+
+    def test_a_caller_naming_a_hint_word_is_still_saved(self):
+        _, saved = caption([message(final="I said 'refund', not 'replace'.")])
+        self.assertEqual(saved, ["I said 'refund', not 'replace'."])
+
+    def test_a_message_without_text_does_not_end_the_captions(self):
+        _, saved = caption([message(interim=None), SimpleNamespace(server_content=SimpleNamespace(
+            interim_input_transcription=SimpleNamespace(text=None), input_transcription=SimpleNamespace(text=None))),
+            message(final="Hello.")])
+        self.assertEqual(saved, ["Hello."])

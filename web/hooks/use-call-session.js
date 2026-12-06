@@ -98,7 +98,7 @@ export function useCallSession(role) {
   const language = chosenLanguage ?? desk.call?.language ?? 'en-IN';
   const listenerLanguage = desk.state?.languages?.[role === 'rep' ? 'customer' : 'rep'];
   const translating = Boolean(listenerLanguage) && listenerLanguage !== language;
-  const voice = useVoiceCall(desk.call, role, desk.state?.voice);
+  const voice = useVoiceCall(desk.call, role, desk.state?.voice, translating);
   const { refresh } = desk;
   const onSaved = useCallback(() => { void refresh().catch(() => {}); }, [refresh]);
   const captions = useLiveCaptions(

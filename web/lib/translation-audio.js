@@ -35,3 +35,24 @@ export function createTranslationOutput() {
     close: () => void context.close().catch(() => {}),
   };
 }
+
+// On a translated call the listener hears the interpreter; the speaker's own voice stays just audible underneath.
+// It used to play at full volume until the interpreter started (about 3 s later), so listeners heard every
+// sentence twice, first in a language they don't speak.
+export const ORIGINAL_UNDER_TRANSLATION = 0.03;
+// If this much of the other person's speech gets no interpretation (translation busy or down), play the original.
+export const UNTRANSLATED_FALLBACK_MS = 8000;
+
+/**
+ * How loud the speaker's own voice plays, tick by tick.
+ * @returns {(tick: { translating: boolean, speaking: boolean, interpreting: boolean, elapsedMs: number }) => number}
+ */
+export function createOriginalVolume() {
+  let untranslatedMs = 0;
+  return ({ translating, speaking, interpreting, elapsedMs }) => {
+    if (!translating) return 1;
+    if (interpreting) untranslatedMs = 0;
+    else if (speaking) untranslatedMs += elapsedMs;
+    return untranslatedMs >= UNTRANSLATED_FALLBACK_MS ? 1 : ORIGINAL_UNDER_TRANSLATION;
+  };
+}
