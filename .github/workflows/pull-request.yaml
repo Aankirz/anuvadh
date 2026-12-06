@@ -48,6 +48,10 @@ jobs:
         working-directory: web
         run: npm audit --audit-level high
 
+      - name: Frontend tests
+        working-directory: web
+        run: npm test
+
       - name: Build frontend
         working-directory: web
         run: npm run build

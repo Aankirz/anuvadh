@@ -1,30 +1,51 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { request } from '@/lib/api';
-import { createTranslationOutput } from '@/lib/translation-audio';
+import { createOriginalVolume, createTranslationOutput } from '@/lib/translation-audio';
 
 // Public STUN only: calls between networks that block direct connections would also need a TURN server.
 const ICE_SERVERS = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }];
 const ICE_GATHER_MS = 2500;
-// While the interpreter speaks, the speaker's own voice stays audible underneath, like at a live-interpreted meeting.
-const ORIGINAL_UNDER_TRANSLATION = 0.15;
 const LISTEN_MS = 100;
-// Keep the original quiet through the short pauses between interpreted phrases.
+// Keep counting as interpreted speech through the short pauses between interpreted phrases.
 const HOLD_MS = 1200;
 const SPEECH_LEVEL = 0.01;
 
-/** Lower the original voice only while interpreted speech is actually arriving. Returns a stop function. */
-function duckWhileInterpreting(stream, original, enabled) {
-  const context = new AudioContext();
+function levelMeter(context, stream) {
   const analyser = context.createAnalyser();
   context.createMediaStreamSource(stream).connect(analyser);
   const samples = new Float32Array(analyser.fftSize);
-  let lastHeard = 0;
-  const timer = setInterval(() => {
+  return () => {
     analyser.getFloatTimeDomainData(samples);
-    const level = Math.sqrt(samples.reduce((sum, x) => sum + x * x, 0) / samples.length);
-    if (level > SPEECH_LEVEL) lastHeard = Date.now();
-    const interpreting = enabled.current && Date.now() - lastHeard < HOLD_MS;
-    if (original.current) original.current.volume = interpreting ? ORIGINAL_UNDER_TRANSLATION : 1;
+    return Math.sqrt(samples.reduce((sum, x) => sum + x * x, 0) / samples.length);
+  };
+}
+
+/**
+ * On a translated call, keep the speaker's own voice near silent under the interpreter (see createOriginalVolume).
+ * @param {MediaStream} interpreted the other person's words as spoken by Gemini
+ * @param {{ current: HTMLAudioElement | null }} original the element playing the other person's own voice
+ * @param {{ current: boolean }} translating languages differ and the listener wants the translation
+ * Returns a stop function.
+ */
+function quietOriginalWhileTranslating(interpreted, original, translating) {
+  const context = new AudioContext();
+  const interpretedLevel = levelMeter(context, interpreted);
+  const volumeFor = createOriginalVolume();
+  let originalStream = null;
+  let originalLevel = () => 0;
+  let lastInterpreted = -Infinity;
+  const timer = setInterval(() => {
+    const element = original.current;
+    if (element?.srcObject && element.srcObject !== originalStream) {
+      originalStream = element.srcObject;
+      originalLevel = levelMeter(context, originalStream);
+    }
+    if (interpretedLevel() > SPEECH_LEVEL) lastInterpreted = Date.now();
+    const volume = volumeFor({
+      translating: translating.current, speaking: originalLevel() > SPEECH_LEVEL,
+      interpreting: Date.now() - lastInterpreted < HOLD_MS, elapsedMs: LISTEN_MS,
+    });
+    if (element) element.volume = volume;
   }, LISTEN_MS);
   return () => { clearInterval(timer); void context.close().catch(() => {}); };
 }
@@ -62,10 +83,11 @@ function micProblem(problem) {
  * @param {{ code: string, token: string } | null} call
  * @param {'rep' | 'customer'} role
  * @param {{ state: string, attempt: number, offer?: string, answer?: string, ended_by?: string } | undefined} voice
+ * @param {boolean} translating the two sides speak different languages
  */
 class CancelledSetup extends Error {}
 
-export function useVoiceCall(call, role, voice) {
+export function useVoiceCall(call, role, voice, translating) {
   const session = useRef(null);
   // Bumped on every close, so a setup still waiting for the microphone knows it was cancelled.
   const generation = useRef(0);
@@ -87,7 +109,7 @@ export function useVoiceCall(call, role, voice) {
     current?.connection.close();
     current?.stream.getTracks().forEach(track => track.stop());
     current?.translation.close();
-    current?.stopDucking?.();
+    current?.stopQuieting?.();
     if (translationAudio.current) translationAudio.current.srcObject = null;
     setTranslation(null);
     setStream(null);
@@ -118,8 +140,8 @@ export function useVoiceCall(call, role, voice) {
         translationAudio.current.srcObject = stream;
         void translationAudio.current.play().catch(() => {});
         if (session.current?.connection === connection) {
-          session.current.stopDucking?.();
-          session.current.stopDucking = duckWhileInterpreting(stream, audio, hearing);
+          session.current.stopQuieting?.();
+          session.current.stopQuieting = quietOriginalWhileTranslating(stream, audio, hearing);
         }
         return;
       }
@@ -193,9 +215,9 @@ export function useVoiceCall(call, role, voice) {
   }, [voice, role, close, hangUp]);
 
   useEffect(() => {
-    hearing.current = hearTranslation;
+    hearing.current = hearTranslation && translating;
     if (translationAudio.current) translationAudio.current.muted = !hearTranslation;
-  }, [hearTranslation, remoteStream, translation]);
+  }, [hearTranslation, translating, remoteStream, translation]);
 
   function toggleMute() {
     const next = !muted;
