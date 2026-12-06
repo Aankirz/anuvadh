@@ -49,11 +49,20 @@ export function QaChecks({ qa }) {
   </ul>;
 }
 
+/** Where the record stands in the QuickBite CRM, when the desk is connected to one. */
+export function CrmReference({ record }) {
+  if (record?.crm_id) return <span>CRM {record.crm_id}</span>;
+  if (record?.crm_status === 'failed') return <span className="text-warning">Not sent to CRM</span>;
+  return null;
+}
+
 export function TicketCard({ ticket }) {
   return <div className="rounded-xl border p-4">
     <div className="flex items-center gap-2 text-sm font-medium">
       <Ticket className="size-4 text-muted-foreground" />{ticket.title}
-      <span className="ml-auto font-mono text-xs text-muted-foreground">{ticket.id}</span>
+      <span className="ml-auto flex flex-col items-end font-mono text-xs text-muted-foreground">
+        {ticket.id}<CrmReference record={ticket} />
+      </span>
     </div>
     <dl className="mt-3 grid grid-cols-3 gap-3 text-sm">
       <div><dt className="text-xs text-muted-foreground">Team</dt><dd className="font-medium">{ticket.team}</dd></div>

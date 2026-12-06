@@ -11,6 +11,7 @@ import { cn } from '@/lib/utils';
 import { recordAction } from '@/hooks/use-call-session';
 import { AgentActivity } from './agent-activity';
 import { USE_REPLY_EVENT } from './conversation';
+import { CrmReference } from './wrap-up';
 
 const money = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 });
 const clock = new Intl.DateTimeFormat('en-IN', { hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata' });
@@ -136,7 +137,9 @@ function CaseActions({ lookup, call, pending, records, onRecorded }) {
           <span className={cn('size-1.5 rounded-full', item.kind === 'refund' ? 'bg-warning' : 'bg-info')} />
           {item.kind === 'refund' ? 'Refund pending review' : 'Escalation open'}
         </span>
-        <span className="font-mono text-xs text-muted-foreground">{item.id}</span>
+        <span className="flex flex-col items-end font-mono text-xs text-muted-foreground">
+          {item.id}<CrmReference record={item} />
+        </span>
       </li>)}
     </ul>}
   </section>;
