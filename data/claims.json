@@ -25,15 +25,12 @@
       "hospital_records": [
         "Referral letter, Dr. Kulkarni, Latur, 20 Oct: sonography, endoscopy and liver tests done before admission",
         "Admission note: patient brought by ambulance",
-        "Pharmacy note: albumin 20% x4 out of stock, family to buy outside",
         "Lab report: HBsAg positive",
         "Discharge advice: fluid draining every month; rifaximin, lactulose, propranolol"
       ],
       "unclaimed": [
         {"item": "Tests, visits and medicines before admission (8 to 20 Oct)", "kind": "pre", "billed_inr": 16000, "eligible_inr": 16000,
          "source": "Referral letter, 20 Oct"},
-        {"item": "4 albumin injections bought outside the hospital", "kind": "outside", "billed_inr": 16800, "eligible_inr": 16800,
-         "source": "Pharmacy note: albumin out of stock"},
         {"item": "Ambulance to the hospital", "kind": "ambulance", "billed_inr": 2500, "eligible_inr": 2000,
          "source": "Admission note: brought by ambulance"},
         {"item": "Medicines, a check-up and one fluid-draining visit after discharge", "kind": "post", "billed_inr": 13100, "eligible_inr": 13100,
