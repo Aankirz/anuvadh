@@ -1,4 +1,5 @@
 """Anuvadh with the CRM sandbox as its evidence source and the place refunds, escalations and tickets are filed."""
+import time
 import unittest
 from uuid import uuid4
 
@@ -137,6 +138,41 @@ class CrmPage(CrmCall):
         self.assertEqual(response.status_code, 422)
 
 
+class LiveCallLog(CrmCall):
+    def logged(self, code, until):
+        """The call's CRM log once `until(log)` holds (it is written in the background)."""
+        calls = []
+        for _ in range(100):
+            calls = self.crm_get("/customers/QB-C101/history")["calls"]
+            log = next((row for row in calls if row["code"] == code), None)
+            if log and until(log):
+                return log
+            time.sleep(0.02)
+        self.fail(f"The CRM never showed the call as expected: {calls}")
+
+    def test_a_call_shows_in_the_crm_while_it_is_live(self):
+        rep, customer = self.open_call("QB-C101")
+        self.logged(rep["code"], lambda log: log["status"] == "live")
+        self.say(rep, customer, "My order QB-1042 never arrived")
+        log = self.logged(rep["code"], lambda log: log["turns"])
+        self.assertEqual([(turn["speaker"], turn["text"]) for turn in log["turns"]],
+                         [("customer", "My order QB-1042 never arrived")])
+
+    def test_personal_data_is_hidden_in_the_crm_log(self):
+        rep, customer = self.open_call("QB-C101")
+        self.say(rep, customer, "Call me on 98450 12345 about QB-1042")
+        log = self.logged(rep["code"], lambda log: log["turns"])
+        self.assertEqual(log["turns"][0]["text"], "Call me on [PHONE_NUMBER] about QB-1042")
+
+    def test_the_wrap_up_ends_the_call_with_its_outcome_and_ticket(self):
+        rep, customer = self.open_call("QB-C101")
+        self.say(rep, customer, "My order QB-1042 never arrived, I want a refund")
+        saved = self.client.post(f"/api/calls/{rep['code']}/wrapup", headers=self.auth(rep),
+                                 json={"outcome": "refund_requested", "notes": ""}).json()
+        log = self.logged(rep["code"], lambda log: log["status"] == "ended")
+        self.assertEqual((log["outcome"], log["ticket_id"]), ("refund_requested", saved["ticket"]["crm_id"]))
+
+
 class CrmDown(CrmCall):
     transport = DownTransport()
 
@@ -159,6 +195,11 @@ class CrmDown(CrmCall):
                                     json={"outcome": "refund_requested"})
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()["ticket"]["crm_status"], "failed")
+
+    def test_a_call_runs_when_the_crm_log_cannot_be_written(self):
+        rep, customer = self.open_call_offline()
+        self.say(rep, customer, "My order QB-1042 never arrived")
+        self.assertEqual(len(self.view(rep)["turns"]), 1)
 
     def open_call_offline(self):
         """With the CRM down, customers come from the local fixtures so the call can still start."""

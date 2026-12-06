@@ -216,17 +216,21 @@ def with_texts(record, texts, masked_by):
     return {**record, "turns": turns, "summary": summary, "notes": notes, "ticket": ticket, "masked_by": masked_by}
 
 
-async def masked_record(record, masker):
-    """The record as it may be stored after the call. Never fails: if the masker does, the regex pass is used."""
-    texts = record_texts(record)
-    names = [(record.get("customer") or {}).get("name")]
+async def masked_texts(texts, masker, names=()):
+    """(texts with personal data hidden, masker name). Never fails: if the masker does, the regex pass is used."""
     try:
         async with asyncio.timeout(MASK_SECONDS):
-            return with_texts(record, await masker(texts, names), getattr(masker, "name", "custom"))
+            return await masker(texts, names), getattr(masker, "name", "custom")
     except Exception as error:  # noqa: BLE001 - a masking error must never stop the call being saved
         # Only the error type: error messages can quote the transcript.
         logger.warning("PII masking failed (%s); saving with the regex mask", type(error).__name__)
-        return with_texts(record, await regex_masker(texts, names), "regex")
+        return await regex_masker(texts, names), "regex"
+
+
+async def masked_record(record, masker):
+    """The record as it may be stored after the call."""
+    names = [(record.get("customer") or {}).get("name")]
+    return with_texts(record, *await masked_texts(record_texts(record), masker, names))
 
 
 regex_masker.name = "regex"
