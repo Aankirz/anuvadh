@@ -1,7 +1,10 @@
+import asyncio
 import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from server.sessions import attach_translation, languages, listener_language
-from server.translate import checked_translation, voice_target
+from server.translate import checked_translation, interpret, voice_target
 
 
 class VoiceLanguages(unittest.TestCase):
@@ -100,3 +103,83 @@ class InterpreterReconnects(unittest.TestCase):
         asyncio.run(run())
         self.assertEqual(len(connects), 2)
         self.assertEqual(sent[-1], b"c")
+
+
+class FakeTranslateSession:
+    """Live Translate that sends the given (text, audio) messages, then waits for the speaker to stop."""
+
+    def __init__(self, messages):
+        self.messages = messages
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+    async def send_realtime_input(self, **kwargs):
+        pass
+
+    async def receive(self):
+        for text, audio, pause in self.messages:
+            await asyncio.sleep(pause)
+            parts = [SimpleNamespace(inline_data=SimpleNamespace(data=audio))] if audio else []
+            yield SimpleNamespace(server_content=SimpleNamespace(
+                output_transcription=SimpleNamespace(text=text) if text else None,
+                model_turn=SimpleNamespace(parts=parts)))
+        await asyncio.sleep(3600)
+
+
+def interpreted(messages, voice, speaking_seconds=1.5):
+    """Run the production interpreter against a fake session; return (audio played, sentences read aloud)."""
+    from google import genai
+
+    played, read = [], []
+
+    async def audio():
+        await asyncio.sleep(speaking_seconds)
+        yield bytes(3200)
+
+    async def on_audio(chunk):
+        played.append(chunk)
+
+    async def on_status(status):
+        pass
+
+    async def fake_speak(text, voice_name, language, on_audio):
+        read.append((text, voice_name))
+        await on_audio(b"male:" + text.encode())
+
+    client = SimpleNamespace(aio=SimpleNamespace(live=SimpleNamespace(connect=lambda **kwargs: FakeTranslateSession(messages))))
+    with patch.object(genai, "Client", lambda: client), patch("server.translate.speak", fake_speak), \
+            patch("server.translate.FLUSH_SECONDS", 0.3):
+        asyncio.run(interpret(audio(), 16000, "en", on_audio, on_status, model="live-translate", voice=voice))
+    return played, read
+
+
+class OneFixedVoice(unittest.TestCase):
+    def test_the_translation_is_read_in_the_fixed_voice_not_the_speakers(self):
+        played, read = interpreted([("My order ", b"copy", 0), ("never came at all.", b"copy", 0)], "Charon")
+        self.assertEqual(read, [("My order never came at all.", "Charon")])
+        self.assertNotIn(b"copy", played)
+
+    def test_a_sentence_without_an_end_mark_is_read_after_a_pause(self):
+        _, read = interpreted([("I want a refund", None, 0), (" please.", None, 0.8)], "Charon", speaking_seconds=2)
+        self.assertEqual([text for text, _ in read], ["I want a refund", "please."])
+
+    def test_the_last_words_are_read_when_the_speaker_stops(self):
+        _, read = interpreted([("Where is it", None, 0)], "Charon", speaking_seconds=0.1)
+        self.assertEqual([text for text, _ in read], ["Where is it"])
+
+    def test_clauses_are_read_in_order_as_soon_as_they_end(self):
+        played, _ = interpreted([("My order QB-1042, ", None, 0), ("it never came to me. ", None, 0), ("Refund it.", None, 0)],
+                                "Charon")
+        self.assertEqual(played, [b"male:My order QB-1042, it never came to me.", b"male:Refund it."])
+
+    def test_a_short_clause_waits_for_more_words(self):
+        _, read = interpreted([("Yes, ", None, 0), ("I paid for it online.", None, 0)], "Charon")
+        self.assertEqual([text for text, _ in read], ["Yes, I paid for it online."])
+
+    def test_without_a_voice_the_speakers_own_voice_is_played(self):
+        played, read = interpreted([("Hello.", b"copy", 0)], None)
+        self.assertEqual((played, read), ([b"copy"], []))
