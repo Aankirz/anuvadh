@@ -1,5 +1,6 @@
-"""Live captions: stream one side of the voice call to Speech-to-Text and hand back each finished phrase."""
+"""Live captions: stream one side of the voice call to a speech model and hand back each finished phrase."""
 import asyncio
+import contextlib
 import logging
 import re
 
@@ -16,6 +17,7 @@ MAX_CHUNK_BYTES = 15000
 SPEECH_LANGUAGE = {"raj-IN": "hi-IN"}
 BASE_HINTS = ("QuickBite", "refund", "supervisor", "delivery", "order")
 TIDY_SECONDS = 3
+FLUSH_SECONDS = 3
 TIDY_PROMPT = """You correct live speech-to-text captions from a food-delivery support call.
 Language: {language}. Order numbers look like QB-2048 (QB, a hyphen, four digits).{latest}
 Fix only clear recognition errors: an order number heard as words, letters or bare digits (write it like QB-2048),
@@ -59,6 +61,27 @@ async def tidy_caption(text, language, latest_order, model):
         return text
 
 
+async def browser_audio(socket: WebSocket, rate: int):
+    """Microphone chunks from the browser (16-bit mono PCM) until it says stop or the stream is due to roll over."""
+    byte_limit = rate * 2 * (STREAM_SECONDS + 5)
+    bytes_seen = 0
+    while True:
+        message = await socket.receive()
+        if message["type"] == "websocket.disconnect":
+            raise WebSocketDisconnect()
+        if message.get("text") == "stop":
+            return
+        chunk = message.get("bytes")
+        if not chunk:
+            continue
+        bytes_seen += len(chunk)
+        if len(chunk) > MAX_CHUNK_BYTES or len(chunk) % 2:
+            raise HTTPException(422, "The microphone sent audio in an unexpected format.")
+        if bytes_seen > byte_limit:
+            return
+        yield chunk
+
+
 def recognition_config(language, rate, model, hints=()):
     from google.cloud.speech_v2.types import cloud_speech as speech
 
@@ -91,27 +114,12 @@ async def stream_captions(
         config=recognition_config(language, rate, model, hints),
         streaming_features=speech.StreamingRecognitionFeatures(interim_results=True),
     )
-    byte_limit = rate * 2 * (STREAM_SECONDS + 5)
 
     async def requests():
         yield speech.StreamingRecognizeRequest(
             recognizer=f"projects/{project}/locations/{location}/recognizers/_", streaming_config=config,
         )
-        bytes_seen = 0
-        while True:
-            message = await socket.receive()
-            if message["type"] == "websocket.disconnect":
-                raise WebSocketDisconnect()
-            if message.get("text") == "stop":
-                return
-            chunk = message.get("bytes")
-            if not chunk:
-                continue
-            bytes_seen += len(chunk)
-            if len(chunk) > MAX_CHUNK_BYTES or len(chunk) % 2:
-                raise HTTPException(422, "The microphone sent audio in an unexpected format.")
-            if bytes_seen > byte_limit:
-                return
+        async for chunk in browser_audio(socket, rate):
             yield speech.StreamingRecognizeRequest(audio=chunk)
 
     try:
@@ -127,3 +135,80 @@ async def stream_captions(
                     await socket.send_json({"type": "interim", "text": text})
     finally:
         await client.transport.close()
+
+
+def new_words(heard, final):
+    """Gemini repeats the whole session in every finished caption; keep only what follows the part already saved."""
+    if final.startswith(heard):
+        return final[len(heard):].strip()
+    # Smart formatting may re-punctuate earlier words, so fall back to skipping as many words as were saved.
+    return " ".join(final.split()[len(heard.split()):])
+
+
+def live_config(language, hints=()):
+    from google.genai import types
+
+    return types.LiveConnectConfig(response_modalities=["TEXT"], input_audio_transcription=types.AudioTranscriptionConfig(
+        language_codes=[SPEECH_LANGUAGE.get(language, language)],
+        custom_vocabulary=[*BASE_HINTS, *hints],
+        mode="SMART",  # removes "um", false starts and stutters, and writes order numbers as QB-2048
+    ))
+
+
+async def stream_gemini_captions(socket: WebSocket, language: str, rate: int, on_phrase, *, model: str, hints=()) -> None:
+    """Gemini Live transcription: word-by-word previews from about 1 s in, finished phrases 1.4-1.9 s after a pause."""
+    from google import genai
+    from google.genai import types
+
+    closing = asyncio.Event()
+    speaking = asyncio.Event()  # a preview is on screen and its finished phrase has not arrived yet
+    mime = f"audio/pcm;rate={rate}"
+    async with genai.Client().aio.live.connect(model=model, config=live_config(language, hints)) as session:
+
+        async def send():
+            # ponytail: no pause check of our own. Measured: splitting at our own pauses saved ~0.3 s but made
+            # Gemini drop, repeat and invent Telugu words; its own pause detection was word-perfect in all languages.
+            async for chunk in browser_audio(socket, rate):
+                await session.send_realtime_input(audio=types.Blob(data=chunk, mime_type=mime))
+
+        async def receive():
+            heard = ""
+            while True:
+                got_any = False
+                async for message in session.receive():
+                    got_any = True
+                    content = message.server_content
+                    interim = content and content.interim_input_transcription
+                    if interim and interim.text.strip():
+                        speaking.set()
+                        await socket.send_json({"type": "interim", "text": interim.text.strip()})
+                    final = content and content.input_transcription
+                    if final and final.text.strip():
+                        speaking.clear()
+                        text, heard = new_words(heard, final.text.strip()), final.text.strip()
+                        if text:
+                            await on_phrase(text)
+                        if closing.is_set():
+                            return
+                if not got_any:
+                    raise ConnectionError("Gemini Live closed the transcription session.")
+
+        receiver = asyncio.create_task(receive())
+        sender = asyncio.create_task(send())
+        try:
+            await asyncio.wait({sender, receiver}, return_when=asyncio.FIRST_COMPLETED)
+            if receiver.done():
+                receiver.result()
+                raise ConnectionError("Gemini Live stopped sending captions.")
+            sender.result()  # browser disconnected or sent bad audio: raise it
+            # The browser stopped or the stream is rolling over: finish the last phrase before closing.
+            closing.set()
+            if not speaking.is_set():
+                return
+            await session.send_realtime_input(audio_stream_end=True)
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(asyncio.shield(receiver), FLUSH_SECONDS)
+        finally:
+            for task in (sender, receiver):
+                task.cancel()
+            await asyncio.gather(sender, receiver, return_exceptions=True)

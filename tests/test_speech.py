@@ -1,6 +1,6 @@
 import unittest
 
-from server.speech import accept_tidy, needs_tidy, recognition_config
+from server.speech import accept_tidy, live_config, needs_tidy, new_words, recognition_config
 
 
 class CaptionTidy(unittest.TestCase):
@@ -32,3 +32,19 @@ class RecognitionConfig(unittest.TestCase):
         config = recognition_config("en-IN", 48000, "long")
         self.assertFalse(config.denoiser_config.denoise_audio)
         self.assertEqual(len(config.adaptation.phrase_sets), 0)
+
+
+class GeminiCaptions(unittest.TestCase):
+    def test_only_the_new_phrase_is_saved_from_a_repeated_session_transcript(self):
+        first = "Hi, my order QB-4410 never arrived."
+        self.assertEqual(new_words("", first), first)
+        self.assertEqual(new_words(first, first + " भैया, refund कब मिलेगा?"), "भैया, refund कब मिलेगा?")
+        # Smart formatting re-punctuated the earlier phrase; the saved words are still skipped.
+        self.assertEqual(new_words(first, "Hi, my order QB-4410 never arrived! Where is it?"), "Where is it?")
+        self.assertEqual(new_words(first, first), "")
+
+    def test_hints_include_the_order_number_and_rajasthani_uses_hindi(self):
+        config = live_config("raj-IN", ("QB-3107",)).input_audio_transcription
+        self.assertEqual(config.language_codes, ["hi-IN"])
+        self.assertIn("QB-3107", config.custom_vocabulary)
+        self.assertIn("QuickBite", config.custom_vocabulary)
