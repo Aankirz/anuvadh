@@ -33,6 +33,20 @@ class MeterTest(unittest.TestCase):
         self.assertEqual(self.meter.samples["voice_start"], [3.0])
         self.assertEqual(self.meter.spoken_seconds, 2.0)
 
+    def test_words_during_translated_speech_do_not_start_a_new_timing(self):
+        self.meter.interim()
+        self.clock.now = 3.0
+        self.meter.audio_out(bytes(4800))
+        self.clock.now = 3.2
+        self.meter.interim()
+        self.clock.now = 3.3
+        self.meter.audio_out(bytes(4800))
+        self.clock.now = 6.0
+        self.meter.interim()
+        self.clock.now = 8.5
+        self.meter.audio_out(bytes(4800))
+        self.assertEqual(self.meter.samples["voice_start"], [3.0, 2.5])
+
     def test_audio_seconds_follow_the_sample_rate(self):
         self.meter.audio_in(bytes(32000))
         self.assertEqual(self.meter.report(translated=True)["voice_in_seconds"], 1.0)
@@ -55,10 +69,11 @@ class UsageTest(unittest.TestCase):
         calls = [
             {"duration_seconds": 120, "usage": {"caption_seconds": 120, "phrase_saved": [1.0, 2.0, 9.0], "voice_start": [3.0]}},
             {"duration_seconds": 60, "usage": None},
+            {"duration_seconds": 0, "usage": {"caption_seconds": 600}},
         ]
         report = performance(calls)
         self.assertEqual(report["phrase_saved"], {"median": 2.0, "slowest": 9.0, "count": 3})
-        self.assertEqual(report["cost"]["calls"], 1)
+        self.assertEqual(report["cost"]["calls"], 2)
         self.assertAlmostEqual(report["cost"]["per_minute_usd"], round(120 * 25 / 1e6 * 3 / 2, 4))
 
     def test_no_measured_calls_gives_empty_values(self):
