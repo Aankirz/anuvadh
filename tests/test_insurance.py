@@ -153,6 +153,6 @@ class InsuranceDesk(unittest.TestCase):
 
     def test_the_closing_thank_you_looks_nothing_up(self):
         rep, customer = self.pair("SH-C201")
-        self.say(customer, SCRIPT[8][0])
-        self.say(customer, "धन्यवाद.")
-        self.assertNotEqual(self.view(rep)["lookup"].get("intent"), Intent.GRIEVANCE)
+        self.say(customer, SCRIPT[7][0])
+        self.say(customer, "नाही, धन्यवाद.")
+        self.assertNotEqual(self.view(rep)["lookup"].get("intent"), Intent.CLAIM_DOCUMENTS)

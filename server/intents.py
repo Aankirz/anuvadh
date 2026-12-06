@@ -79,7 +79,7 @@ DELIVERY_WORDS = ("नहीं आया", "नहीं मिला", "ಬಂ
 PLEASANTRY_WORDS = {
     "ok", "okay", "thanks", "thank", "you", "hello", "hi", "hey", "namaste", "namaskara", "yes", "no", "sure",
     "fine", "alright", "bye", "good", "great", "cool", "hmm", "haan", "ji", "dhanyavad", "shukriya", "so", "much",
-    "धन्यवाद", "शुक्रिया", "ठीक", "है", "नमस्ते", "ಧನ್ಯವಾದ", "ಸರಿ", "ధన్యవాదాలు", "సరే",
+    "धन्यवाद", "शुक्रिया", "ठीक", "है", "नमस्ते", "नाही", "नहीं", "ಧನ್ಯವಾದ", "ಸರಿ", "ధన్యవాదాలు", "సరే",
 }
 DELIVERY_FOLLOWUP = re.compile(
     r"\b(?:when (?:will i (?:get|receive) it|will it (?:arrive|come|be credited))|kab (?:tak )?mile(?:ga|gi))\b"
