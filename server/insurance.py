@@ -33,7 +33,7 @@ TOPIC_WORDS = (
     (Intent.POST_HOSPITAL, ("दर महिन्याला", "हर महीने", "every month", "पाणी काढ", "after discharge", "घरी आल्यावर",
                             "physio", "फिजिओ", "ఫిజియో", "డిశ్చార్జ్ తర్వాత", "follow-up", "पुढचा खर्च")),
     (Intent.OUTSIDE_BILLS, ("बाहेरून", "बाहर से", "outside", "पावत्या", "पावती", "receipt", "इंजेक्शन", "injection",
-                            "albumin", "अल्ब्युमिन", "ambulance", "ॲम्ब्युलन्स", "रुग्णवाहिका", "एम्बुलेंस")),
+                            "albumin", "अल्ब्युमिन", "ambulance", "म्ब्युलन्स", "रुग्णवाहिका", "एम्बुलेंस")),
     (Intent.PRE_HOSPITAL, ("दाखल करण्याआधी", "आधी", "before admission", "भर्ती से पहले", "सोनोग्राफी",
                            "sonography", "endoscopy", "एंडोस्कोपी", "ముందు")),
     (Intent.ROOM_RENT, ("रूम", "room", "खोली", "भाडं", "भाडे", "किराया", "icu", "आयसीयू", "గది")),

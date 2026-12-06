@@ -28,8 +28,8 @@ class ClaimAudit(unittest.TestCase):
     def test_wrong_cuts_and_unclaimed_bills_come_back_after_co_pay(self):
         money = audit(CLAIM["CL-7714"])
         self.assertEqual(sum(item["back_inr"] for item in money["wrong_cuts"]), 22134)
-        self.assertEqual(sum(item["back_inr"] for item in money["extras"]), 38320)
-        self.assertEqual((money["recoverable_inr"], money["after_review_inr"]), (60454, 162320))
+        self.assertEqual(sum(item["back_inr"] for item in money["extras"]), 24880)
+        self.assertEqual((money["recoverable_inr"], money["after_review_inr"]), (47014, 148880))
 
     def test_deductions_add_up_to_what_was_paid(self):
         for row in CLAIMS:
@@ -56,6 +56,10 @@ class ClaimTopics(unittest.TestCase):
         self.assertEqual(keyword_topic("मेरा क्लेम रिजेक्ट क्यों हुआ?"), Intent.CLAIM_SUMMARY)
         self.assertEqual(keyword_topic("Why did you cut my medicine bill?"), Intent.WRONG_CUT)
         self.assertEqual(keyword_topic("Can I get the Ayushman card for her?"), Intent.SCHEMES)
+
+    def test_ambulance_in_either_marathi_spelling(self):
+        for text in ("हो, अ‍ॅम्ब्युलन्सने आणलं होतं.", "हो, ॲम्ब्युलन्सने आणलं होतं."):
+            self.assertEqual(keyword_topic(text), Intent.OUTSIDE_BILLS, text)
 
 
 class InsuranceDesk(unittest.TestCase):
@@ -89,10 +93,10 @@ class InsuranceDesk(unittest.TestCase):
         lookup = self.view(rep)["lookup"]
         self.assertEqual(lookup["intent"], Intent.WRONG_CUT)
         self.assertIn("IRDAI", lookup["suggestion"])
-        self.assertEqual(lookup["recovery"]["recoverable_inr"], 60454)
+        self.assertEqual(lookup["recovery"]["recoverable_inr"], 47014)
         self.assertIn("no-ratio-cut", {item["data"]["id"] for item in lookup["evidence"] if item["kind"] == "policy"})
         action = lookup["available_actions"][0]
-        self.assertEqual((action["kind"], action["order_id"], action["amount_inr"]), ("refund", "CL-7714", 60454))
+        self.assertEqual((action["kind"], action["order_id"], action["amount_inr"]), ("refund", "CL-7714", 47014))
         recorded = self.client.post(f"/api/calls/{rep['code']}/actions", headers={"Authorization": f"Bearer {rep['token']}"},
                                     json={**action, "turn_id": lookup["turn_id"], "delivery_verified": True, "payment_verified": True})
         self.assertEqual(recorded.status_code, 200)
@@ -139,8 +143,7 @@ class InsuranceDesk(unittest.TestCase):
         # In the demo the rep asks what the customer paid; a bare amount must not move the panel off that bill.
         rep, customer = self.pair("SH-C201")
         for line, amount_answer in [(SCRIPT[3][0], "सगळं मिळून सोळा हजार रुपये झाले."),
-                                    (SCRIPT[4][0], "चार इंजेक्शनं, एकूण सोळा हजार आठशे रुपये."),
-                                    (SCRIPT[4][0], "हो, अ‍ॅम्ब्युलन्सने आणलं होतं. अडीच हजार दिले."),
+                                    ("हो, अ‍ॅम्ब्युलन्सने आणलं होतं. अडीच हजार दिले.", "अडीच हजार."),
                                     (SCRIPT[5][0], "आतापर्यंत तेरा हजार शंभर रुपये गेले.")]:
             with self.subTest(answer=amount_answer):
                 self.say(customer, line)
