@@ -16,7 +16,10 @@ class Intent:
     WITHDRAW_ESCALATION = "WITHDRAW_ESCALATION"
 
 
-LANGUAGES = {"kn-IN": "Kannada", "te-IN": "Telugu", "en-IN": "English", "hi-IN": "Hindi"}
+LANGUAGES = {
+    "kn-IN": "Kannada", "te-IN": "Telugu", "en-IN": "English", "hi-IN": "Hindi",
+    "mr-IN": "Marathi", "or-IN": "Odia", "raj-IN": "Rajasthani",
+}
 REFUND_INTENTS = {Intent.CHECK_REFUND, Intent.REFUND_STATUS}
 ORDER_ID = re.compile(r"\bQB[- ]?\d{4}\b", re.IGNORECASE)
 
@@ -32,7 +35,7 @@ DECLINED_REFUND = (
 )
 # "Money back" in Kannada and Telugu too, so these requests skip the slower Gemini fallback.
 REFUND_WORDS = (
-    "refund", "money back", "paisa wapas", "पैसे वापस", "रिफंड", "ಮರುಪಾವತಿ", "ಹಣ ವಾಪಸ್", "ರೀಫಂಡ್",
+    "refund", "money back", "paisa wapas", "पैसे वापस", "पैसे परत", "रिफंड", "ଟଙ୍କା ଫେରସ୍ତ", "ରିଫଣ୍ଡ", "ಮರುಪಾವತಿ", "ಹಣ ವಾಪಸ್", "ರೀಫಂಡ್",
     "రీఫండ్", "డబ్బు తిరిగి", "డబ్బులు తిరిగి",
 )
 ESCALATION_WORDS = ("escalat", "supervisor", "सुपरवाइजर", "सुपरवाइज़र", "एस्केलेट")

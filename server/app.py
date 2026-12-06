@@ -25,7 +25,7 @@ from .sessions import (
     release_customer,
     signal_voice, voice_view,
 )
-from .speech import STREAM_SECONDS, stream_captions
+from .speech import STREAM_SECONDS, stream_captions, tidy_caption
 from .wrapup import OUTCOMES, draft, finalize, live_checklist
 
 logger = logging.getLogger(__name__)
@@ -56,6 +56,7 @@ def local_services(state):
     state.evidence = SampleEvidence()
     state.lookup = partial(lookup, state.evidence, keyword_search)
     state.captions = None
+    state.tidy = None
     state.support_key = None
 
 
@@ -73,10 +74,13 @@ def cloud_services(state):
     )
     fallback = partial(gemini_fallback, model=os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite"))
     state.lookup = partial(lookup, state.evidence, fallback)
+    # Chirp 3 (us) replaced "long" (global): on Indian English, Hindi, Kannada and Telugu test calls "long" garbled
+    # most phrases ("hay my on D tube bi 4 thousand...") and Chirp 3 got them right. Gemini tidies order numbers.
     state.captions = partial(
         stream_captions, project=project,
-        location=os.getenv("SPEECH_LOCATION", "global"), model=os.getenv("SPEECH_MODEL", "long"),
+        location=os.getenv("SPEECH_LOCATION", "us"), model=os.getenv("SPEECH_MODEL", "chirp_3"),
     )
+    state.tidy = partial(tidy_caption, model=os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite"))
     state.support_key = env("SUPPORT_DEMO_KEY")
 
 
@@ -348,14 +352,19 @@ async def live_captions(socket, code):
         raise HTTPException(503, "Live captions need Google Cloud mode.")
     start = await asyncio.wait_for(socket.receive_json(), timeout=5)
     token = bearer("Bearer " + str(start.get("token", "")))
-    authorize(await app.state.sessions.get(code), token)
+    session = await app.state.sessions.get(code)
+    authorize(session, token)
     language = start.get("language")
     rate = start.get("rate")
     if language not in LANGUAGES or not isinstance(rate, int) or not 8000 <= rate <= 48000:
         raise HTTPException(422, "Choose a supported language and microphone sample rate.")
     lookups = set()
+    latest = await app.state.evidence.order(session["customer_id"])
+    latest_id = latest["id"] if latest else None
 
     async def on_phrase(text):
+        if app.state.tidy:
+            text = await app.state.tidy(text, language, latest_id)
         turn = SpeechTurn(id=uuid4(), language=language, text=text[:MAX_SPEECH_TURN_CHARS])
         turn_id, request = await save_turn(code, token, turn)
         task = asyncio.create_task(run_lookup(code, turn_id, request))
@@ -366,7 +375,10 @@ async def live_captions(socket, code):
     await socket.send_json({"type": "ready", "stream_seconds": STREAM_SECONDS})
     try:
         async with asyncio.timeout(STREAM_SECONDS + 30):
-            await app.state.captions(socket, language, rate, on_phrase)
+            captions = app.state.captions
+            if app.state.tidy and latest_id:  # cloud mode: hint Chirp 3 with this customer's order number
+                captions = partial(captions, hints=(latest_id,))
+            await captions(socket, language, rate, on_phrase)
         await socket.send_json({"type": "rollover"})
     finally:
         await asyncio.gather(*lookups, return_exceptions=True)
