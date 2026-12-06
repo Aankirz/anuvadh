@@ -3,9 +3,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ArrowRight, LoaderCircle, RotateCw } from 'lucide-react';
 import { AppHeader } from '@/components/app-header';
+import { KeyForm } from '@/components/key-form';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
 import { QaChecks, ScoreRing, TicketCard, formatDuration } from '@/components/desk/wrap-up';
 import { request } from '@/lib/api';
@@ -181,21 +180,6 @@ function CallDetail({ call, onClose }) {
   </aside>;
 }
 
-function KeyForm({ onSubmit, message }) {
-  const [key, setKey] = useState('');
-  return <main className="mx-auto flex w-full max-w-sm flex-1 flex-col justify-center gap-6 px-4">
-    <div className="flex flex-col gap-2">
-      <h1 className="text-2xl font-semibold tracking-tight">Support insights</h1>
-      <p className="text-sm text-muted-foreground">{message}</p>
-    </div>
-    <form className="flex flex-col gap-3" onSubmit={event => { event.preventDefault(); onSubmit(key); }}>
-      <Label htmlFor="insights-key">Support access key</Label>
-      <Input id="insights-key" type="password" required autoComplete="off" value={key} onChange={event => setKey(event.target.value)} />
-      <Button>Open insights</Button>
-    </form>
-  </main>;
-}
-
 /** One sentence a manager can act on, built only from the saved calls. */
 function headline({ totals, unresolved_reasons: reasons }) {
   const open = reasons.reduce((sum, item) => sum + item.count, 0);
@@ -266,7 +250,7 @@ export default function InsightsPage() {
 
   return <div className="flex min-h-dvh flex-col">
     <AppHeader section="Insights" />
-    {error?.status === 403 ? <KeyForm onSubmit={useKey} message={supportKey ? 'That key was not accepted. Try again.' : 'Enter the support access key to see call insights.'} />
+    {error?.status === 403 ? <KeyForm title="Support insights" action="Open insights" onSubmit={useKey} message={supportKey ? 'That key was not accepted. Try again.' : 'Enter the support access key to see call insights.'} />
       : error && !data ? <main className="mx-auto flex flex-1 flex-col items-center justify-center gap-3" role="alert">
         <p className="text-sm">{error.message}</p><Button variant="outline" onClick={reload}><RotateCw />Try again</Button></main>
         : !data ? <main className="mx-auto flex w-full max-w-[1280px] flex-col gap-6 px-6 py-8" aria-busy="true">

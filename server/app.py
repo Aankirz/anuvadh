@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
+import httpx
 from fastapi import FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, RedirectResponse
@@ -420,6 +421,43 @@ async def list_customers(support_key: SupportKeyHeader = None):
     """Customer names are personal data, so only reps with the support key may list them."""
     require_support_key(support_key, "Enter the support access key.")
     return await app.state.evidence.customers()
+
+
+class DemoOrder(BaseModel):
+    customer_id: str = Field(max_length=20)
+    scenario: Literal["new_order", "on_the_way", "delivered_missing", "late"]
+
+
+def connected_crm():
+    if app.state.crm is None:
+        raise HTTPException(404, "The CRM is not connected. Set CRM_URL to use it.")
+    return app.state.crm
+
+
+@app.get("/api/crm")
+async def crm_accounts(support_key: SupportKeyHeader = None):
+    """Customers with their live orders, refunds and tickets, read from the CRM. The CRM key never leaves the server."""
+    require_support_key(support_key, "Enter the support access key to see the CRM.")
+    crm = connected_crm()
+    try:
+        customers = await crm.customers()
+        return {"customers": await asyncio.gather(*(crm.account(customer) for customer in customers))}
+    except httpx.HTTPError as error:
+        logger.warning("CRM read failed (%s)", type(error).__name__)
+        raise HTTPException(502, "The CRM did not answer. Try again.") from error
+
+
+@app.post("/api/crm/orders", status_code=201)
+async def create_demo_order(body: DemoOrder, support_key: SupportKeyHeader = None):
+    """A live order in a known situation, so a demo call can start from it."""
+    require_support_key(support_key, "Enter the support access key to create orders.")
+    try:
+        return await connected_crm().new_order(body.customer_id, body.scenario)
+    except httpx.HTTPStatusError as error:
+        raise HTTPException(422, "That customer is not in the CRM.") from error
+    except httpx.HTTPError as error:
+        logger.warning("CRM order failed (%s)", type(error).__name__)
+        raise HTTPException(502, "The CRM did not answer. Try again.") from error
 
 
 @app.get("/api/insights")
