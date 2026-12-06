@@ -3,15 +3,12 @@ come back, and the case action allowed (raise a claim review, or escalate to the
 
 Like guidance.py for food orders, it is computed on every read, so a recorded review changes the advice at once.
 """
-from datetime import date, timedelta
-
 from .insurance import (
     ESCALATE, EXTRA_KINDS, FIVE_YEARS_MONTHS, REVIEW, SENIOR_SCHEME_AGE, audit, day, months_between, rupees,
 )
 from .intents import Intent
 
 GRIEVANCE_REPLY_DAYS = 30
-OMBUDSMAN_YEARS = 1
 DECISION_TOPICS = {Intent.CLAIM_SUMMARY, Intent.WRONG_CUT, Intent.GRIEVANCE}
 
 
@@ -94,9 +91,10 @@ def extras_step(topic, row, money):
     patient = row["claim"]["patient"]
     if topic == Intent.POST_HOSPITAL and patient["age"] >= SENIOR_SCHEME_AGE:
         ends = day(row["claim"]["post_window_ends"])
-        suggestion += f" After {ends}, the free Ayushman Vay Vandana card (age 70+) can cover future treatment."
-        reply += (f" Treatment after {ends} can be covered free with the Ayushman Vay Vandana card, "
-                  "because she is over 70.")
+        suggestion += (f" Policy cover for this ends {ends}. She is 70+, so suggest the free Ayushman Vay Vandana "
+                       "card; the hospital's Ayushman desk confirms what it covers.")
+        reply += (f" This cover ends on {ends}. She is over 70, so please also get her the free Ayushman Vay Vandana "
+                  "card. The hospital's Ayushman desk will tell you what it covers.")
     return suggestion, reply, REVIEW
 
 
@@ -105,11 +103,11 @@ def alcohol_step(row, money):
     if "alcohol" not in claim["remarks"].casefold():
         return ("There is no alcohol remark on this claim.", "There is nothing about alcohol on your claim.", None)
     return (f"The claim note says future claims may be checked under the alcohol exclusion, but the records show the "
-            f"cause is {claim['cause']}. Ask for a treating doctor's certificate naming it, with the report, so "
-            "future claims are not refused.",
+            f"cause is {claim['cause']}. Ask for a treating doctor's certificate naming it, with the report. To "
+            "use the exclusion, the insurer must show alcohol caused the illness.",
             f"I understand. The reports show the liver problem is from {claim['cause'].split(' (')[0]}, not alcohol. "
             "Please get a letter from the doctor saying this, with the report, and send a photo. We will keep it "
-            "on file so future claims are not stopped.", None)
+            "on file.", None)
 
 
 def documents_step(row, money):
@@ -122,10 +120,8 @@ def documents_step(row, money):
 
 
 def grievance_step(row, money):
-    decided = date.fromisoformat(row["status_at"][:10])
-    until = decided.replace(year=decided.year + OMBUDSMAN_YEARS) - timedelta(days=1)
-    return (f"Escalate to the grievance cell. If there is no answer in {GRIEVANCE_REPLY_DAYS} days, the customer can "
-            f"go to the Insurance Ombudsman for free until {until.strftime('%-d %b %Y')}.",
+    return (f"Escalate to the grievance cell. If there is no answer in {GRIEVANCE_REPLY_DAYS} days, or the answer is "
+            "not acceptable, the customer can go to the Insurance Ombudsman for free, within one year of that reply.",
             f"I'm raising this with our grievance team today. If you don't get an answer in {GRIEVANCE_REPLY_DAYS} days, "
             "you can go to the Insurance Ombudsman. It is free.", ESCALATE)
 
@@ -166,6 +162,9 @@ def after_actions(topic, row, money, step, case_actions):
     """The step once a review or escalation already exists: point to it instead of offering it again."""
     suggestion, reply, action = step
     review, escalation = recorded(case_actions, row, REVIEW), recorded(case_actions, row, ESCALATE)
+    if action == REVIEW and review and topic in EXTRA_KINDS:
+        # The bill-by-bill advice is the point of these turns; only the button goes, since the review covers them.
+        return f"{suggestion} These bills are part of claim review {review['id']}.", reply, None
     if action == REVIEW and review:
         return (f"Claim review {review['id']} is raised for {rupees(review['amount_inr'])}. Tell the customer which "
                 f"bills to send by {day(money['file_extras_by'])}.",

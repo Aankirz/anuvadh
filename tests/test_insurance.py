@@ -12,15 +12,15 @@ from server.intents import Intent, last_order_id
 CLAIM = {row["id"]: row for row in CLAIMS}
 # The demo script's customer lines (Marathi), in call order, with the topic each must raise.
 SCRIPT = [
-    ("आईचं बिल दोन लाख झालं, पण विमा फक्त एक लाख आला. बाकी पैसे का नाही?", Intent.CLAIM_SUMMARY),
-    ("रूमचं भाडं म्हणजे काय? डॉक्टरांनी दिली तीच खोली घेतली.", Intent.ROOM_RENT),
-    ("औषधं आणि तपासण्यांचे पैसे पण कापले, ते का?", Intent.WRONG_CUT),
-    ("हो, दाखल करण्याआधी सोनोग्राफी आणि एंडोस्कोपी केली होती.", Intent.PRE_HOSPITAL),
-    ("दवाखान्यात औषध संपलं होतं, आम्ही बाहेरून इंजेक्शन आणली. पावत्या घरी आहेत.", Intent.OUTSIDE_BILLS),
-    ("आता दर महिन्याला पोटातलं पाणी काढायला जावं लागतं. त्याचे पैसे मिळतील का?", Intent.POST_HOSPITAL),
+    ("आईचं बिल जवळपास दोन लाख झालं. विम्याचे पैसे मात्र एक लाखच आले. बाकीचे का नाही मिळाले?", Intent.CLAIM_SUMMARY),
+    ("रूमचं भाडं कशाला कापलं? डॉक्टरांनी सांगितली तीच खोली घेतली होती.", Intent.ROOM_RENT),
+    ("औषधांचे आणि तपासण्यांचे पैसेही कापलेत. ते का?", Intent.WRONG_CUT),
+    ("हो, दाखल करण्याआधी तपासण्या केल्या होत्या. सोनोग्राफी आणि एंडोस्कोपी असं नाव होतं.", Intent.PRE_HOSPITAL),
+    ("दवाखान्यात औषधं संपली होती. आम्ही बाहेरून इंजेक्शनं आणली. पावत्या घरी आहेत.", Intent.OUTSIDE_BILLS),
+    ("आता आईला दर महिन्याला पोटातलं पाणी काढायला न्यावं लागतं. त्याचे पैसे मिळतील का?", Intent.POST_HOSPITAL),
     ("पत्रात दारूबद्दल काहीतरी लिहिलंय. माझी आई दारू पीत नाही!", Intent.ALCOHOL_NOTE),
     ("कागद कुठे पाठवू? मला ऑनलाइन जमत नाही.", Intent.CLAIM_DOCUMENTS),
-    ("तरी नाही ऐकलं तर मी तक्रार कुठे करू?", Intent.GRIEVANCE),
+    ("तरीही पैसे नाही मिळाले, तर तक्रार कुठं करायची?", Intent.GRIEVANCE),
 ]
 
 
@@ -98,6 +98,12 @@ class InsuranceDesk(unittest.TestCase):
         self.assertEqual(recorded.status_code, 200)
         self.assertTrue(recorded.json()["id"].startswith("CR-"))
         self.assertIn("is raised", self.view(rep)["lookup"]["suggestion"])
+        # Bills discussed after the review keep their own advice, so the rest of the demo still shows the money.
+        self.say(customer, SCRIPT[3][0])
+        later = self.view(rep)["lookup"]
+        self.assertIn("₹12,800", later["suggestion"])
+        self.assertIn(recorded.json()["id"], later["suggestion"])
+        self.assertEqual(later["available_actions"], [])
         self.say(rep, "Your claim number is CL-7714. I'm sorry about this. I will send the review today.")
         saved = self.client.post(f"/api/calls/{rep['code']}/wrapup", headers={"Authorization": f"Bearer {rep['token']}"},
                                  json={"outcome": "refund_requested"}).json()
@@ -128,3 +134,9 @@ class InsuranceDesk(unittest.TestCase):
         rep, customer = self.pair("SH-C201")
         self.say(customer, "नमस्ते")
         self.assertNotEqual(self.view(rep)["lookup"].get("status"), "ready")
+
+    def test_the_closing_thank_you_looks_nothing_up(self):
+        rep, customer = self.pair("SH-C201")
+        self.say(customer, SCRIPT[8][0])
+        self.say(customer, "धन्यवाद.")
+        self.assertNotEqual(self.view(rep)["lookup"].get("intent"), Intent.GRIEVANCE)
