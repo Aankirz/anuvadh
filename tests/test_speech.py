@@ -1,3 +1,4 @@
+import re
 import unittest
 
 from server.speech import accept_tidy, live_config, needs_tidy, new_words, recognition_config
@@ -43,8 +44,8 @@ class GeminiCaptions(unittest.TestCase):
         self.assertEqual(new_words(first, "Hi, my order QB-4410 never arrived! Where is it?"), "Where is it?")
         self.assertEqual(new_words(first, first), "")
 
-    def test_hints_include_the_order_number_and_rajasthani_uses_hindi(self):
-        config = live_config("raj-IN", ("QB-3107",)).input_audio_transcription
+    def test_rajasthani_uses_hindi_and_no_real_order_number_is_hinted(self):
+        config = live_config("raj-IN").input_audio_transcription
         self.assertEqual(config.language_codes, ["hi-IN"])
-        self.assertIn("QB-3107", config.custom_vocabulary)
         self.assertIn("QuickBite", config.custom_vocabulary)
+        self.assertFalse([word for word in config.custom_vocabulary if re.search(r"\d", word)])

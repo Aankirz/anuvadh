@@ -11,6 +11,10 @@ logger = logging.getLogger(__name__)
 # Google has no Rajasthani speech model; it is written in Devanagari and the Hindi model follows it best.
 SPEECH_LANGUAGE = {"raj-IN": "hi-IN"}
 BASE_HINTS = ("QuickBite", "refund", "supervisor", "delivery", "order")
+# Gemini captions are taught the order-number format, never real numbers: given this customer's orders as hints,
+# it wrote one of them in place of a different number the caller said in 12 of 20 test calls (bench, 2026-12-06).
+# These describe the shape instead and got every spoken number right (20 of 20, ten languages).
+ORDER_FORMAT_HINTS = ("QB order number", "order QB-", "QB hyphen four digits")
 TIDY_SECONDS = 3
 FLUSH_SECONDS = 3
 TIDY_PROMPT = """You correct live speech-to-text captions from a food-delivery support call.
@@ -117,25 +121,26 @@ def new_words(heard, final):
     return " ".join(final.split()[len(heard.split()):])
 
 
-def live_config(language, hints=()):
+def live_config(language):
     from google.genai import types
 
     return types.LiveConnectConfig(response_modalities=["TEXT"], input_audio_transcription=types.AudioTranscriptionConfig(
         language_codes=[SPEECH_LANGUAGE.get(language, language)],
-        custom_vocabulary=[*BASE_HINTS, *hints],
+        custom_vocabulary=[*BASE_HINTS, *ORDER_FORMAT_HINTS],
         mode="SMART",  # removes "um", false starts and stutters, and writes order numbers as QB-2048
     ))
 
 
 async def stream_gemini_captions(audio, language, rate, on_interim, on_phrase, *, model, hints=()):
-    """Gemini Live transcription: word-by-word previews from about 1 s in, finished phrases 1.4-1.9 s after a pause."""
+    """Gemini Live transcription: word-by-word previews from about 1 s in, finished phrases 1.4-1.9 s after a pause.
+    The customer's order numbers (hints) are not used; see ORDER_FORMAT_HINTS."""
     from google import genai
     from google.genai import types
 
     closing = asyncio.Event()
     speaking = asyncio.Event()  # a preview is on screen and its finished phrase has not arrived yet
     mime = f"audio/pcm;rate={rate}"
-    async with genai.Client().aio.live.connect(model=model, config=live_config(language, hints)) as session:
+    async with genai.Client().aio.live.connect(model=model, config=live_config(language)) as session:
 
         async def send():
             # ponytail: no pause check of our own. Measured: splitting at our own pauses saved ~0.3 s but made

@@ -24,6 +24,8 @@ SETTING = (
     "Use polite, respectful address (for example आप, not तुम)."
 )
 # Measured on 8 clean calls: without this the interpreter kept the order number in 1 of 8, with it in 7 of 8.
+# That also needs the customer's real order numbers (orders_note): without them it mangled 7 of 8 numbers, and a
+# different number said by the caller was replaced by a listed one in only 2 of 16 calls, so the list stays.
 SPOKEN_ORDERS = (
     " Order numbers are the letters Q B followed by four digits. Say them digit by digit in the target language, "
     "for example QB-3107 is 'Q B three one zero seven', and never change or drop a digit."
