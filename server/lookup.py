@@ -5,14 +5,14 @@ What the rep is told about those facts lives in guidance.py.
 import asyncio
 
 from .food_safety import food_safety_context, food_safety_signal
-from .intents import ORDER_ID, REFUND_INTENTS, Intent, current_intent, is_pleasantry, keyword_intent, last_order_id
+from .intents import ORDER_ID, REFUND_INTENTS, Intent, Policy, current_intent, is_pleasantry, keyword_intent, last_order_id
 
 FOOD_SAFETY_QUERY = "food safety contamination cockroach foreign object supervisor"
 DIRECT_POLICY = {
-    Intent.CHECK_REFUND: ("refunds", "missing delivery refund gold policy"),
-    Intent.REFUND_STATUS: ("refunds", "missing delivery refund gold policy"),
-    Intent.REVIEW_ESCALATION: ("escalation", "supervisor review escalation missing delivery"),
-    Intent.CHECK_DELIVERY: ("missing-delivery", "missing delivery"),
+    Intent.CHECK_REFUND: (Policy.REFUNDS, "missing delivery refund gold policy"),
+    Intent.REFUND_STATUS: (Policy.REFUNDS, "missing delivery refund gold policy"),
+    Intent.REVIEW_ESCALATION: (Policy.ESCALATION, "supervisor review escalation missing delivery"),
+    Intent.CHECK_DELIVERY: (Policy.MISSING_DELIVERY, "missing delivery"),
 }
 NOT_YET_DUE = {Intent.CHECK_DELIVERY, Intent.CHECK_REFUND, Intent.REFUND_STATUS}
 FOLLOWUPS = {"why", "what next", "what about that order"}
@@ -108,7 +108,7 @@ async def food_safety_lookup(store, customer_id, turns, report_index):
         if corrected and corrected != requested:
             order = await store.order(customer_id, corrected)
     evidence = [{"kind": "order", "data": order}] if order else []
-    evidence.extend({"kind": "policy", "data": policy} for policy in policies if policy["id"] == "food-safety")
+    evidence.extend({"kind": "policy", "data": policy} for policy in policies if policy["id"] == Policy.FOOD_SAFETY)
     return facts(evidence, order is None, Intent.FOOD_SAFETY)
 
 

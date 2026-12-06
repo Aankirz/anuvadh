@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowUp, LoaderCircle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
 import { cn } from '@/lib/utils';
 import { sendTurn } from '@/hooks/use-call-session';
 
@@ -16,16 +17,26 @@ function speakerName(speaker, viewer) {
 
 function Turn({ turn, viewer, languages }) {
   const mine = turn.speaker === viewer;
+  // The other person's words in the viewer's language, with what they actually said underneath.
+  const translated = !mine && turn.translation?.text;
+  const language = languages[turn.language] ?? turn.language;
   return <li className={cn('flex max-w-[85%] flex-col gap-1 animate-caption-in', mine ? 'ml-auto items-end' : 'items-start')}>
     <div className="flex items-baseline gap-2 px-1 text-xs text-muted-foreground">
       <span className="font-medium text-foreground/80">{speakerName(turn.speaker, viewer)}</span>
-      <span>{languages[turn.language] ?? turn.language}</span>
+      <span>{translated ? `Translated from ${language}` : language}</span>
       {turn.at && <time className="font-mono tabular-nums" dateTime={turn.at}>{time.format(new Date(turn.at))}</time>}
     </div>
-    <p lang={turn.language} className={cn(
+    <div className={cn(
       'rounded-2xl px-3.5 py-2 text-[0.9375rem] leading-relaxed [overflow-wrap:anywhere] whitespace-pre-wrap',
       mine ? 'rounded-tr-md bg-primary text-primary-foreground' : 'rounded-tl-md bg-muted',
-    )}>{turn.text}</p>
+    )}>
+      {translated && <p lang={turn.translation.language}>{turn.translation.text}</p>}
+      <p lang={turn.language} className={cn(translated && 'mt-1.5 border-t border-foreground/10 pt-1.5 text-sm text-muted-foreground')}>
+        {turn.text}
+      </p>
+    </div>
+    {!mine && turn.translation?.status === 'failed' &&
+      <span className="px-1 text-xs text-muted-foreground">Translation unavailable for this line.</span>}
   </li>;
 }
 
@@ -101,4 +112,27 @@ export function Composer({ call, language, maxChars, placeholder, onSent }) {
     </div>
     {error && <p className="px-1 text-xs text-destructive" role="alert">{error}</p>}
   </form>;
+}
+
+const TRANSLATION_NOTE = {
+  paused: 'Translation paused, reconnecting…',
+  unavailable: 'Spoken translation is not available for this language. Captions are still translated.',
+};
+
+/**
+ * Shown when the two people speak different languages: the consent notice and the "Hear translation" switch.
+ * @param {{ session: { translating: boolean, voice: object, captions: object }, className?: string }} props
+ */
+export function TranslationBar({ session, className }) {
+  const { translating, voice, captions } = session;
+  if (!translating) return null;
+  const note = TRANSLATION_NOTE[captions.translationStatus];
+  return <div className={cn('flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground', className)}>
+    <span>This call is translated live by Google Gemini.</span>
+    <label className="inline-flex cursor-pointer items-center gap-2 font-medium text-foreground">
+      <Checkbox checked={voice.hearTranslation} onCheckedChange={checked => voice.setHearTranslation(checked === true)} />
+      Hear translation
+    </label>
+    {note && <span role="status" className="text-warning">{note}</span>}
+  </div>;
 }

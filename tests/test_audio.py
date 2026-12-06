@@ -61,9 +61,9 @@ class LiveCaptions(Call):
         socket.send_json({"token": actor["token"], "language": "kn-IN", "rate": 48000})
 
     def test_each_finished_phrase_becomes_a_turn_with_a_lookup(self):
-        async def stub(socket, language, rate, on_phrase):
+        async def stub(audio, language, rate, on_interim, on_phrase, hints):
             self.assertEqual((language, rate), ("kn-IN", 48000))
-            self.assertEqual(await socket.receive_bytes(), bytes(2048))
+            self.assertEqual(await anext(audio), bytes(2048))
             await on_phrase("Hello")
             await on_phrase("My order never arrived")
 
@@ -71,7 +71,8 @@ class LiveCaptions(Call):
             self.start(socket, self.customer)
             self.assertEqual(socket.receive_json()["type"], "ready")
             socket.send_bytes(bytes(2048))
-            self.assertEqual([socket.receive_json()["type"] for _ in range(3)], ["saved", "saved", "rollover"])
+            self.assertEqual([socket.receive_json()["type"] for _ in range(2)], ["saved", "saved"])
+            socket.send_text("stop")
         state = self.view(self.rep)
         self.assertEqual([(turn["speaker"], turn["text"]) for turn in state["turns"]],
                          [("customer", "Hello"), ("customer", "My order never arrived")])
@@ -91,8 +92,9 @@ class LiveCaptions(Call):
             self.assertIn("Google Cloud", socket.receive_json()["message"])
 
     def test_disconnected_captions_leave_the_call_usable(self):
-        async def stub(socket, language, rate, on_phrase):
-            await socket.receive_bytes()
+        async def stub(audio, language, rate, on_interim, on_phrase, hints):
+            async for _ in audio:
+                pass
 
         with self.captions(stub), self.client.websocket_connect(f"/api/calls/{self.rep['code']}/audio") as socket:
             self.start(socket, self.customer)

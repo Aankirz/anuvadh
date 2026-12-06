@@ -95,11 +95,15 @@ export function useCallSession(role) {
   const { config, error: configError, retry } = useConfig();
   const desk = useCall(role);
   const [chosenLanguage, setLanguage] = useState(null);
-  const voice = useVoiceCall(desk.call, role, desk.state?.voice);
   const language = chosenLanguage ?? desk.call?.language ?? 'en-IN';
+  const listenerLanguage = desk.state?.languages?.[role === 'rep' ? 'customer' : 'rep'];
+  const translating = Boolean(listenerLanguage) && listenerLanguage !== language;
+  const voice = useVoiceCall(desk.call, role, desk.state?.voice, translating);
   const { refresh } = desk;
   const onSaved = useCallback(() => { void refresh().catch(() => {}); }, [refresh]);
-  const captions = useLiveCaptions(desk.call, voice.stream, language, config?.mode === 'cloud', onSaved);
+  const captions = useLiveCaptions(
+    desk.call, voice.stream, language, config?.mode === 'cloud', onSaved, voice.translation, listenerLanguage,
+  );
   useEffect(() => setLanguage(null), [desk.call?.code]);
 
   const leave = useCallback(() => {
@@ -111,7 +115,7 @@ export function useCallSession(role) {
     desk.leave();
   }, [role, voice, desk]);
 
-  return { config, configError, retryConfig: retry, desk, voice, captions, language, setLanguage, leave };
+  return { config, configError, retryConfig: retry, desk, voice, captions, language, setLanguage, translating, leave };
 }
 
 export function sendTurn(call, body) {

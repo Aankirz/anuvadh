@@ -1,15 +1,12 @@
 import asyncio
 import copy
 import hashlib
-import re
 import secrets
 from datetime import datetime, timedelta, timezone
 
 from fastapi import HTTPException
 
-from .intents import Intent
-
-CORRECTION = re.compile(r"\b(?:i meant|i mean|meant to say|wrong order|not that one|sorry,? (?:it's|it is))\b")
+from .intents import Intent, corrects_order
 
 SESSION_SECONDS = 30 * 60
 MAX_TURNS = 200
@@ -74,6 +71,29 @@ def touch(session):
         session["expires_at"] = now() + timedelta(seconds=SESSION_SECONDS)
 
 
+def languages(session):
+    """Each person's current language: the last one they spoke or typed in, else where the call started."""
+    return {"rep": "en-IN", "customer": session["customer_language"], **session.get("languages", {})}
+
+
+def listener_language(session, speaker):
+    return languages(session)["customer" if speaker == "rep" else "rep"]
+
+
+def set_language(session, token, language):
+    role = authorize(session, token)
+    session["languages"] = {**session.get("languages", {}), role: language}
+    return copy.deepcopy(session)
+
+
+def attach_translation(session, turn_id, translation):
+    if not session:
+        return
+    for turn in session["turns"]:
+        if turn["id"] == turn_id:
+            turn["translation"] = translation
+
+
 def holds_card(lookup):
     """An unresolved food-safety report stays on the rep's screen while later turns are checked or fail."""
     return lookup.get("intent") == Intent.FOOD_SAFETY
@@ -90,6 +110,8 @@ def append_turn(session, token, turn):
     if len(session["turns"]) >= MAX_TURNS or stored + len(turn.get("text", "")) > MAX_CALL_CHARS:
         raise HTTPException(409, "This call reached the turn limit. Start a new call.")
     session["turns"].append(turn)
+    if language := turn.get("language"):
+        session["languages"] = {**session.get("languages", {}), turn["speaker"]: language}
     session["pending_lookup"] = {"turn_id": turn["id"], "speaker": turn["speaker"]}
     if turn["speaker"] == "customer" and not holds_card(session["lookup"]):
         session["lookup"] = {"status": "loading", "turn_id": turn["id"]}
@@ -117,8 +139,8 @@ def complete_lookup(session, turn_id, result):
     # Every verified order stays on the call record, even after later turns move the lookup on.
     found = [item["data"]["id"] for item in result.get("evidence", []) if item["kind"] == "order"]
     said = next((turn.get("text", "") for turn in session["turns"] if turn["id"] == turn_id), "")
-    if found and CORRECTION.search(said.casefold()):
-        session["orders"] = []  # "Sorry, I meant QB-0936": the earlier order was a slip, not a second complaint.
+    if found and corrects_order(said):
+        session["orders"] = []
     orders = session.setdefault("orders", [])
     for item in result.get("evidence", []):
         if item["kind"] == "order" and item["data"]["id"] not in orders:

@@ -224,7 +224,8 @@ gcloud auth application-default set-quota-project YOUR_PROJECT_ID
 | `CLOUD_SQL_DATABASE` | `anuvadh` or the PostgreSQL database you seeded. |
 | `SEARCH_LOCATION` | `global` if you used the provided provisioning script. |
 | `SEARCH_SERVING_CONFIG` | The full serving config printed by `scripts/provision-search.py`. |
-| `SPEECH_LOCATION`, `SPEECH_MODEL` | `global`, `long`. The long model allows pauses within a turn. |
+| `SPEECH_MODEL` | `gemini-3.5-transcribe-live` (default): live captions with word-by-word previews. `chirp_3` with `SPEECH_LOCATION=us` also works. |
+| `TRANSLATE_MODEL` | `gemini-3.5-live-translate-preview` (default): each person hears the other interpreted into their language. Set it empty to turn spoken translation off; on-screen translations still use `GEMINI_MODEL`. |
 | `SUPPORT_DEMO_KEY` | The team secret’s value. |
 
 **Windows**
@@ -329,8 +330,8 @@ CLOUD_SQL_USER: "anuvadh-runtime@YOUR_PROJECT_ID.iam"
 CLOUD_SQL_DATABASE: "anuvadh"
 SEARCH_LOCATION: "global"
 SEARCH_SERVING_CONFIG: "projects/YOUR_PROJECT_ID/locations/global/collections/default_collection/engines/anuvadh-policy-search/servingConfigs/default_search"
-SPEECH_LOCATION: "global"
-SPEECH_MODEL: "long"
+SPEECH_MODEL: "gemini-3.5-transcribe-live"
+TRANSLATE_MODEL: "gemini-3.5-live-translate-preview"
 ```
 
 4. In the commands below replace `PROJECT_ID`, `REGION`, and `RELEASE_TAG`. Run them from the repo root. Use a new release tag for each revision.

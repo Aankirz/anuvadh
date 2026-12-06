@@ -9,7 +9,7 @@ from datetime import datetime
 from fastapi import HTTPException
 
 from .food_safety import food_safety_context
-from .intents import DECLINED_REFUND, ESCALATION_WORDS, REFUND_INTENTS, Intent
+from .intents import ORDER_ID, REFUND_INTENTS, Intent, asks_for_supervisor, declines_refund
 
 OUTCOMES = {
     "resolved": "Resolved on the call",
@@ -50,12 +50,15 @@ GREETING = re.compile(r"\b(hello|hi|namaste|namaskara|vanakkam|thank you for cal
 EMPATHY = re.compile(r"\b(sorry|apologi[sz]e|understand|i hear you|that must|frustrating)\b", re.I)
 NEXT_STEP = re.compile(r"\b(i('| wi)ll|we('| wi)ll|update|within|by (today|tomorrow)|next step|review|submitted|raised|escalat)", re.I)
 OVERPROMISE = re.compile(r"\b(guarantee[d]?|definitely (get|refund)|100 ?%|promise you|right away you will get)\b", re.I)
-ORDER_MENTION = re.compile(r"\b(QB[- ]?\d{4}|order (number|id))\b", re.I)
+ORDER_MENTION = re.compile(rf"{ORDER_ID.pattern}|\border (?:number|id)\b", re.I)
+
+
+def customer_turns(session):
+    return [turn["text"] for turn in session["turns"] if turn["speaker"] == "customer"]
 
 
 def customer_asked_for_supervisor(session):
-    text = " ".join(turn["text"] for turn in session["turns"] if turn["speaker"] == "customer").casefold()
-    return any(word in text for word in ESCALATION_WORDS)
+    return any(asks_for_supervisor(text) for text in customer_turns(session))
 
 
 def primary_intent(session):
@@ -133,9 +136,7 @@ def check(key, label, passed, tip, weight=1):
 
 def customer_withdrew(session):
     latest = session.get("lookup", {}).get("intent")
-    declined = any(phrase in turn["text"].casefold() for turn in session["turns"] if turn["speaker"] == "customer"
-                   for phrase in DECLINED_REFUND)
-    return declined or latest in {Intent.WITHDRAW_ESCALATION, Intent.FOOD_SAFETY_RETRACTED}
+    return any(declines_refund(text) for text in customer_turns(session)) or latest in {Intent.WITHDRAW_ESCALATION, Intent.FOOD_SAFETY_RETRACTED}
 
 
 def scorecard(session, intent, live=False):
