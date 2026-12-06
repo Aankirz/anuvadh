@@ -22,6 +22,7 @@ from .intents import LANGUAGES
 from .lookup import keyword_search, lookup
 from .sessions import (
     FirestoreSessions, MemorySessions, append_turn, authorize, complete_lookup, join_session, new_session, now,
+    release_customer,
     signal_voice, voice_view,
 )
 from .speech import STREAM_SECONDS, stream_captions
@@ -250,6 +251,13 @@ async def add_turn(code: str, body: Turn, authorization: TokenHeader = None):
     turn_id, request = await save_turn(code, bearer(authorization), body)
     await run_lookup(code, turn_id, request)
     return {"id": turn_id}
+
+
+@app.post("/api/calls/{code}/leave")
+async def release_customer_seat(code: str, authorization: TokenHeader = None):
+    """The customer leaves, or the rep frees the seat so the customer can rejoin on another device."""
+    token = bearer(authorization)
+    return await app.state.sessions.change(validate_code(code), lambda session: release_customer(session, token))
 
 
 @app.post("/api/calls/{code}/actions")

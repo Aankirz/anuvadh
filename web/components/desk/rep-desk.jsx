@@ -180,6 +180,28 @@ function LeaveButton({ unsaved, onLeave }) {
   </Tooltip>;
 }
 
+/** The customer closed their tab or switched phones: free their place so the same code works again. */
+function LetCustomerRejoin({ call, onDone }) {
+  const [busy, setBusy] = useState(false);
+  async function release() {
+    setBusy(true);
+    try {
+      await request(`/calls/${call.code}/leave`, { token: call.token, body: {} });
+      await onDone();
+    } catch {
+      // ponytail: no inline error; the status line shows the real state on the next poll (every few seconds).
+    } finally {
+      setBusy(false);
+    }
+  }
+  return <Tooltip>
+    <TooltipTrigger asChild>
+      <Button size="sm" variant="ghost" disabled={busy} onClick={release}>Let customer rejoin</Button>
+    </TooltipTrigger>
+    <TooltipContent>Frees the code so the customer can join again from another tab or phone.</TooltipContent>
+  </Tooltip>;
+}
+
 function CallBar({ session, wrapping, onWrapUp }) {
   const { config, desk, voice, captions, language, setLanguage, leave } = session;
   const { call, state } = desk;
@@ -200,6 +222,7 @@ function CallBar({ session, wrapping, onWrapUp }) {
       <CallButtons voice={voice} role="rep" canCall={state?.customer_joined} quiet={afterCall} />
       {!isOnCall(voice) && !wrapping && state?.turns.length > 0 &&
         <Button size="sm" variant={afterCall ? 'default' : 'outline'} onClick={onWrapUp}><ClipboardCheck />Wrap up</Button>}
+      {state?.customer_joined && !isOnCall(voice) && !state?.closed && <LetCustomerRejoin call={call} onDone={desk.refresh} />}
       <LeaveButton unsaved={state?.turns.length > 0} onLeave={() => leave()} />
     </div>
     {(voice.error || captions.error || desk.connection) && <p role="alert" className="basis-full text-sm text-warning">

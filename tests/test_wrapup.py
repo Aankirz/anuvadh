@@ -353,3 +353,31 @@ class OrderCorrection(WrapUpFlow):
         self.say(rep, customer, "QB-1042 never arrived, refund please")
         self.say(rep, customer, "Also QB-0936 never arrived, refund that too")
         self.assertEqual(self.wrapup(rep).json()["ticket"]["orders"], ["QB-0936", "QB-1042"])
+
+
+class CustomerCanRejoin(WrapUpFlow):
+    """Production report: after one device joined, every other device saw "already joined" with no way out."""
+
+    def join(self, code):
+        return self.client.post("/api/join", json={"code": code})
+
+    def test_leaving_frees_the_place_for_another_device(self):
+        rep, customer = self.open_call("QB-C101")
+        self.assertEqual(self.join(rep["code"]).status_code, 409)
+        self.assertEqual(self.client.post(f"/api/calls/{rep['code']}/leave", headers=self.auth(customer)).status_code, 200)
+        phone = self.join(rep["code"])
+        self.assertEqual(phone.status_code, 200)
+        self.assertEqual(self.client.get(f"/api/calls/{rep['code']}", headers=self.auth(customer)).status_code, 403)
+        self.assertEqual(self.client.get(f"/api/calls/{rep['code']}", headers=self.auth(phone.json())).status_code, 200)
+
+    def test_support_can_let_the_customer_rejoin(self):
+        rep, customer = self.open_call("QB-C101")
+        self.client.post(f"/api/calls/{rep['code']}/leave", headers=self.auth(rep))
+        self.assertFalse(self.view(rep)["customer_joined"])
+        self.assertEqual(self.join(rep["code"]).status_code, 200)
+
+    def test_a_stranger_cannot_free_the_place(self):
+        rep, customer = self.open_call("QB-C101")
+        response = self.client.post(f"/api/calls/{rep['code']}/leave", headers={"Authorization": "Bearer " + "x" * 40})
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(self.join(rep["code"]).status_code, 409)
