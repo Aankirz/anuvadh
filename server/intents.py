@@ -16,6 +16,14 @@ class Intent:
     WITHDRAW_ESCALATION = "WITHDRAW_ESCALATION"
 
 
+class Policy:
+    """Ids of the QuickBite policies in the knowledge base (data/policies)."""
+    REFUNDS = "refunds"
+    MISSING_DELIVERY = "missing-delivery"
+    ESCALATION = "escalation"
+    FOOD_SAFETY = "food-safety"
+
+
 LANGUAGES = {
     "kn-IN": "Kannada", "te-IN": "Telugu", "en-IN": "English", "hi-IN": "Hindi",
     "mr-IN": "Marathi", "or-IN": "Odia", "raj-IN": "Rajasthani",

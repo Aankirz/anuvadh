@@ -5,7 +5,7 @@ escalation changes the advice immediately.
 """
 from fastapi import HTTPException
 
-from .intents import REFUND_INTENTS, Intent
+from .intents import REFUND_INTENTS, Intent, Policy
 
 DIRECT_REFUND_TIER = "Gold"
 DIRECT_REFUND_LIMIT_INR = 400
@@ -86,27 +86,27 @@ def available_steps(evidence, missing_order, selected):
     policies = policy_ids(evidence)
     order = order_in(evidence)
     wanted = []
-    if order and "refunds" in policies:
+    if order and Policy.REFUNDS in policies:
         wanted.append(Intent.CHECK_REFUND)
-    if order and "missing-delivery" in policies:
+    if order and Policy.MISSING_DELIVERY in policies:
         wanted.append(Intent.CHECK_DELIVERY)
-    if order and "refunds" in policies:
+    if order and Policy.REFUNDS in policies:
         wanted.append(Intent.REFUND_STATUS)
-    if "escalation" in policies:
+    if Policy.ESCALATION in policies:
         wanted.append(Intent.REVIEW_ESCALATION)
     steps = {intent: STEPS[intent] for intent in wanted}
     if order and selected == Intent.ORDER_NUMBER:
         steps[Intent.ORDER_NUMBER] = (
             f"Give the customer their order number, {order['id']}.", f"Your order number is {order['id']}.",
         )
-    if order and selected in REFUND_INTENTS and "refunds" not in policies:
+    if order and selected in REFUND_INTENTS and Policy.REFUNDS not in policies:
         steps[selected] = (UNAVAILABLE_REFUND, STEPS[selected][1])
     return steps
 
 
 def food_safety_step(evidence):
     has_order = order_in(evidence) is not None
-    if "food-safety" not in policy_ids(evidence):
+    if Policy.FOOD_SAFETY not in policy_ids(evidence):
         return (
             "Treat this as a food-safety concern. The escalation policy could not be loaded.",
             "I’m taking this food-safety concern seriously. I’ll check the next step for your case.",
@@ -146,9 +146,9 @@ def case_step(view, case_actions):
         if record:
             return step(order, "The supervisor case is already open.",
                         f"Your case {record['id']} is with a supervisor for review.")
-        can_escalate = policies & {"escalation", "food-safety"}
+        can_escalate = policies & {Policy.ESCALATION, Policy.FOOD_SAFETY}
         return step(order, view["suggestion"], view["reply_draft"], "escalate" if can_escalate else None)
-    if policies & {"refunds", "missing-delivery", "escalation"} and "escalate" not in existing:
+    if policies & {Policy.REFUNDS, Policy.MISSING_DELIVERY, Policy.ESCALATION} and "escalate" not in existing:
         return step(order, view["suggestion"], view["reply_draft"], "escalate")
     return {}
 
@@ -165,7 +165,7 @@ def refund_step(view, order, policies, existing):
             order, "The supervisor case is open. Refund approval is pending.",
             f"Your case {record['id']} is with a supervisor. I’ll share an update once there’s a decision.",
         )
-    if "refunds" not in policies:
+    if Policy.REFUNDS not in policies:
         return step(
             order, "Refund eligibility is unavailable. Retry the policy lookup before quoting a refund.",
             "I’m checking which refund options are available for your order.",
