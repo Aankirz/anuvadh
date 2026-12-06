@@ -1,7 +1,10 @@
 """Translation between the rep and the customer: a spoken interpreter for what each person hears,
 and a checked text translation of every saved turn for what each person reads."""
 import asyncio
+import base64
+import contextlib
 import logging
+import os
 import re
 
 from .intents import LANGUAGES, ORDER_ID, order_id
@@ -32,6 +35,17 @@ SPOKEN_ORDERS = (
     " Order and claim numbers are the letters Q B or C L followed by four digits. Say them digit by digit in the target "
     "language, for example QB-3107 is 'Q B three one zero seven', and never change or drop a digit."
 )
+# Live Translate always speaks in a copy of the speaker's own voice (it ignores speech_config; measured 2026-12-06:
+# output pitch followed the speaker's). For one fixed voice, its translated text is read out by Google's Chirp 3 HD
+# voice of the same name: about 1 s a sentence and no refusals at 24 requests at once, where Gemini Flash Lite TTS
+# refused 4 of 12 (429).
+TTS_URL = "https://texttospeech.googleapis.com/v1/text:synthesize"
+TTS_SECONDS = 10
+# Read a clause out as soon as it ends (or a sentence), so the listener is never far behind.
+CLAUSE_END = re.compile(r"[.?!।॥,;:،]\s*$")
+MIN_CLAUSE_WORDS = 4
+# Words with no end mark are read out once the interpreter has been quiet this long.
+SENTENCE_PAUSE_SECONDS = 0.4
 TURN_PROMPT = """{setting}{orders}
 Translate this {source} line into {target}. Reply with the translation only.
 
@@ -103,10 +117,101 @@ def live_translate_config(target, orders, transcribe=False):
     )
 
 
-async def interpret(audio, rate, target, on_audio, on_status, *, model, orders=(), on_text=None):
-    """Speak the speaker's words in the listener's language as they talk. Reconnects until the audio ends."""
+_tts = {}
+
+
+async def access_token():
+    import google.auth
+    import google.auth.transport.requests
+
+    if "credentials" not in _tts:
+        from google.oauth2.credentials import Credentials as UserLogin
+
+        _tts["credentials"], project = google.auth.default(scopes=["https://www.googleapis.com/auth/cloud-platform"])
+        _tts["project"] = os.getenv("GOOGLE_CLOUD_PROJECT") or project
+        _tts["user_login"] = isinstance(_tts["credentials"], UserLogin)
+    credentials = _tts["credentials"]
+    if not credentials.valid:
+        await asyncio.to_thread(credentials.refresh, google.auth.transport.requests.Request())
+    return credentials.token
+
+
+async def speak(text, voice, language, on_audio):
+    """Read one clause aloud in a fixed Google voice: 24 kHz 16-bit PCM, the format the browser plays."""
+    import httpx
+
+    if "http" not in _tts:
+        _tts["http"] = httpx.AsyncClient(timeout=TTS_SECONDS)
+    headers = {"Authorization": f"Bearer {await access_token()}"}
+    # A person's own login (local runs) must name the project to bill; Cloud Run's service account needs nothing.
+    if _tts["user_login"] and _tts["project"]:
+        headers["x-goog-user-project"] = _tts["project"]
+    response = await _tts["http"].post(TTS_URL, headers=headers, json={
+        "input": {"text": text},
+        "voice": {"languageCode": f"{language}-IN", "name": f"{language}-IN-Chirp3-HD-{voice}"},
+        "audioConfig": {"audioEncoding": "LINEAR16", "sampleRateHertz": 24000},
+    })
+    response.raise_for_status()
+    wav = base64.b64decode(response.json()["audioContent"])
+    await on_audio(wav[wav.find(b"data") + 8:] if wav.startswith(b"RIFF") else wav)
+
+
+class FixedVoice:
+    """Collects the interpreter's translated text and reads each finished sentence aloud, in order, in one voice."""
+
+    def __init__(self, voice, language, on_audio):
+        self.voice, self.language, self.on_audio = voice, language, on_audio
+        self.pending, self.timer = "", None
+        self.sentences = asyncio.Queue()
+        self.reader = asyncio.create_task(self.read())
+
+    async def add(self, text):
+        self.pending += text
+        if self.timer:
+            self.timer.cancel()
+        if CLAUSE_END.search(self.pending) and len(self.pending.split()) >= MIN_CLAUSE_WORDS:
+            self.flush()
+        else:
+            self.timer = asyncio.get_running_loop().call_later(SENTENCE_PAUSE_SECONDS, self.flush)
+
+    def flush(self):
+        if self.pending.strip():
+            self.sentences.put_nowait(self.pending.strip())
+        self.pending = ""
+
+    async def read(self):
+        while (sentence := await self.sentences.get()) is not None:
+            try:
+                await speak(sentence, self.voice, self.language, self.on_audio)
+            except Exception as error:  # one lost sentence; the caller still has the captions
+                logger.warning("Reading the translation aloud failed (%s)", type(error).__name__)
+
+    async def close(self):
+        """Read what is left, then stop."""
+        if self.timer:
+            self.timer.cancel()
+        self.flush()
+        self.sentences.put_nowait(None)
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(asyncio.shield(self.reader), FLUSH_SECONDS * 3)
+        self.reader.cancel()
+        await asyncio.gather(self.reader, return_exceptions=True)
+
+
+async def interpret(audio, rate, target, on_audio, on_status, *, model, orders=(), on_text=None, voice=None):
+    """Speak the speaker's words in the listener's language as they talk. Reconnects until the audio ends.
+    With a voice, the translation is read out in that fixed voice instead of a copy of the speaker's."""
     from google import genai
     from google.genai import types
+
+    narrator = FixedVoice(voice, target, on_audio) if voice else None
+    if narrator:
+        shown = on_text
+
+        async def on_text(text):
+            await narrator.add(text)
+            if shown:
+                await shown(text)
 
     mime = f"audio/pcm;rate={rate}"
     ended = asyncio.Event()
@@ -135,7 +240,7 @@ async def interpret(audio, rate, target, on_audio, on_status, *, model, orders=(
                 if on_text and spoken and spoken.text:
                     await on_text(spoken.text)
                 for part in (content and content.model_turn and content.model_turn.parts) or ():
-                    if part.inline_data and part.inline_data.data:
+                    if part.inline_data and part.inline_data.data and not narrator:
                         await on_audio(part.inline_data.data)
             if not got_any:
                 raise ConnectionError("Gemini Live closed the translation session.")
@@ -146,6 +251,8 @@ async def interpret(audio, rate, target, on_audio, on_status, *, model, orders=(
     finally:
         reader.cancel()
         await asyncio.gather(reader, return_exceptions=True)
+        if narrator:
+            await narrator.close()
 
 
 async def connect_until_done(send, receive, ended, model, target, orders, on_text, on_status):
