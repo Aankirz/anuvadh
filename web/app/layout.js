@@ -4,7 +4,7 @@ import { ThemeProvider } from 'next-themes';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import './globals.css';
 
-const description = 'Live voice support with an AI agent beside every call.';
+const description = 'Support calls in the customer\'s language: Gemini translates both sides out loud, checks the CRM and writes the wrap-up.';
 
 // Link previews (WhatsApp, Slack, X) need absolute image URLs, hence metadataBase.
 // The card images are app/opengraph-image.png and app/customer/opengraph-image.png.
