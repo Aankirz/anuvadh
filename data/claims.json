@@ -2,10 +2,10 @@
   {
     "id": "CL-7714", "customer_id": "SH-C201",
     "placed_at": "2026-11-08T11:20:00+05:30", "status": "Partly paid", "status_at": "2026-11-25T16:05:00+05:30",
-    "amount_inr": 199000, "item": "Liver cirrhosis treatment · Sindhubai Shinde",
+    "amount_inr": 199000, "item": "Liver cirrhosis treatment · Sindhubai Hegde",
     "claim": {
       "type": "Reimbursement", "policy_id": "HP-3081", "policy_start": "2023-03-15", "sum_insured_inr": 300000,
-      "patient": {"name": "Sindhubai Shinde", "relation": "Mother", "age": 71, "state": "Maharashtra"},
+      "patient": {"name": "Sindhubai Hegde", "relation": "Mother", "age": 71, "state": "Maharashtra"},
       "hospital": "Arogyam Hospital, Latur",
       "diagnosis": "Decompensated liver cirrhosis caused by Hepatitis B, with fluid in the stomach and bleeding food-pipe veins",
       "cause": "Hepatitis B (HBsAg positive)",
