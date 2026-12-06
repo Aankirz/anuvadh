@@ -4,6 +4,117 @@ Anuvadh is a two-device customer support demo. The rep calls the customer from t
 
 The company, customer records, orders, and policies in this repo are fictional. Speech turns are shown as transcripts in the spoken language. The two people can hear each other in person or on a separate call.
 
+## Architecture
+
+### System overview
+
+```mermaid
+flowchart LR
+    subgraph Browsers["Browsers"]
+        Rep["Rep desk<br/>/support"]
+        Cust["Customer call<br/>/customer"]
+        Mgr["Insights<br/>/insights"]
+        Mic["pcm-worklet.js<br/>mic → 16-bit PCM, 100 ms chunks"]
+    end
+
+    subgraph Vercel["Vercel (Next.js static export)"]
+        Web["web/ pages and components<br/>polls the call every 0.8 s"]
+        Proxy["/api/* rewrite"]
+    end
+
+    subgraph CloudRun["Cloud Run: anuvadh (asia-south1), FastAPI"]
+        API["server/app.py<br/>REST endpoints + audio WebSocket"]
+        Speech["speech.py<br/>live captions"]
+        Lookup["lookup.py + intents.py<br/>intent → evidence"]
+        Food["food_safety.py"]
+        Guide["guidance.py<br/>next step, reply draft, case actions"]
+        Gem["gemini.py<br/>ADK fallback agent"]
+        Wrap["wrapup.py<br/>summary, outcome, scorecard"]
+        Ins["insights.py<br/>manager metrics"]
+        Sess["sessions.py<br/>call state"]
+        Evid["evidence.py<br/>customers, orders, policies"]
+    end
+
+    subgraph Google["Google Cloud"]
+        GLive["Gemini Live API<br/>gemini-3.5-transcribe-live"]
+        STT["Speech-to-Text V2<br/>chirp_3 (fallback)"]
+        GFlash["Vertex AI Gemini<br/>gemini-3.5-flash-lite"]
+        FS[("Firestore<br/>anuvadh_calls<br/>anuvadh_call_history")]
+        SQL[("Cloud SQL PostgreSQL<br/>customers, orders")]
+        VAS[("Vertex AI Search<br/>policy documents")]
+    end
+
+    Rep & Cust & Mgr --> Web
+    Web --> Proxy --> API
+    Rep <-. "WebRTC voice (STUN), signalled via /voice" .-> Cust
+    Mic -- "WebSocket /api/calls/{code}/audio<br/>(direct to Cloud Run)" --> API
+
+    API --> Speech
+    Speech -- "SPEECH_MODEL=gemini-*" --> GLive
+    Speech -. "SPEECH_MODEL=chirp_3" .-> STT
+    Speech -- "order-number fix (rare)" --> GFlash
+    API --> Lookup --> Food
+    Lookup --> Evid
+    Lookup -- "no keyword match" --> Gem --> GFlash
+    Gem -- "tools: customer, order, policy" --> Evid
+    API --> Guide
+    API --> Wrap
+    API --> Ins
+    API --> Sess --> FS
+    Evid --> SQL
+    Evid --> VAS
+    Ins --> Sess
+```
+
+Local mode (`ANUVADH_MODE=local`) swaps the Google services for in-memory sessions and the JSON files in `data/`, uses keyword search instead of the Gemini fallback agent, and turns live captions off. No support key is needed.
+
+### A live call, step by step
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor C as Customer browser
+    participant W as Web app (Vercel)
+    participant A as FastAPI (Cloud Run)
+    participant G as Gemini Live
+    participant F as Firestore
+    participant E as Cloud SQL + Vertex AI Search
+    participant L as Gemini Flash Lite
+    actor R as Rep browser
+
+    R->>A: POST /api/calls (customer, support key)
+    A->>F: create call (code, tokens)
+    A-->>R: call code
+    C->>A: POST /api/join (code)
+    R->>A: POST /api/calls/{code}/voice (WebRTC offer)
+    C->>A: POST /api/calls/{code}/voice (WebRTC answer)
+    Note over R,C: direct voice call (WebRTC, browser to browser)
+
+    C->>A: WebSocket /audio: start (token, language, 48 kHz)
+    A->>E: customer's latest order (for hints)
+    A->>G: open session (SMART mode, hints)
+    loop every 100 ms while the mic is on
+        C->>A: PCM chunk
+        A->>G: audio
+        G-->>A: interim words
+        A-->>C: {"type":"interim"} grey preview
+    end
+    G-->>A: finished phrase (after a pause)
+    A->>F: save turn
+    A-->>C: {"type":"saved"}
+    A->>E: lookup: intent → order, refund and policy evidence
+    opt no keyword intent
+        A->>L: ADK agent with customer, order and policy tools
+    end
+    A->>F: save lookup + guidance
+    R->>W: poll GET /api/calls/{code} every 0.8 s
+    W->>A: proxied request
+    A-->>R: turns, Agent assist (next step, reply draft), live checklist
+    R->>A: POST /actions (demo refund / escalation)
+    R->>A: POST /wrapup (confirmed outcome, notes)
+    A->>F: save call history (feeds /insights)
+```
+
 ## Choose how to run it
 
 | Goal | Mode | What you need |
