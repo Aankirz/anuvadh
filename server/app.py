@@ -25,7 +25,7 @@ from .sessions import (
     release_customer,
     signal_voice, voice_view,
 )
-from .speech import STREAM_SECONDS, stream_captions, tidy_caption
+from .speech import STREAM_SECONDS, stream_captions, stream_gemini_captions, tidy_caption
 from .wrapup import OUTCOMES, draft, finalize, live_checklist
 
 logger = logging.getLogger(__name__)
@@ -74,11 +74,14 @@ def cloud_services(state):
     )
     fallback = partial(gemini_fallback, model=os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite"))
     state.lookup = partial(lookup, state.evidence, fallback)
-    # Chirp 3 (us) replaced "long" (global): on Indian English, Hindi, Kannada and Telugu test calls "long" garbled
-    # most phrases ("hay my on D tube bi 4 thousand...") and Chirp 3 got them right. Gemini tidies order numbers.
-    state.captions = partial(
-        stream_captions, project=project,
-        location=os.getenv("SPEECH_LOCATION", "us"), model=os.getenv("SPEECH_MODEL", "chirp_3"),
+    # Speech models measured on noisy Indian English, Hindi, Kannada and Telugu test calls:
+    # - "long" (global) garbled most phrases ("hay my on D tube bi 4 thousand...").
+    # - "chirp_3" (us) got them right, but its first preview came about 6 s into a sentence.
+    # - Gemini transcribe-live (default) is as accurate, writes QB-2048 itself and previews word by word from about 1 s.
+    speech_model = os.getenv("SPEECH_MODEL", "gemini-3.5-transcribe-live")
+    state.captions = (
+        partial(stream_gemini_captions, model=speech_model) if speech_model.startswith("gemini")
+        else partial(stream_captions, project=project, location=os.getenv("SPEECH_LOCATION", "us"), model=speech_model)
     )
     state.tidy = partial(tidy_caption, model=os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite"))
     state.support_key = env("SUPPORT_DEMO_KEY")
@@ -376,7 +379,7 @@ async def live_captions(socket, code):
     try:
         async with asyncio.timeout(STREAM_SECONDS + 30):
             captions = app.state.captions
-            if app.state.tidy and latest_id:  # cloud mode: hint Chirp 3 with this customer's order number
+            if app.state.tidy and latest_id:  # cloud mode: hint the speech model with this customer's order number
                 captions = partial(captions, hints=(latest_id,))
             await captions(socket, language, rate, on_phrase)
         await socket.send_json({"type": "rollover"})
