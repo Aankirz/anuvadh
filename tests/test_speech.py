@@ -80,18 +80,21 @@ class FakeLive:
 
     async def receive(self):
         for item in self.messages:
+            if isinstance(item, (int, float)):  # a pause, in seconds
+                await asyncio.sleep(item)
+                continue
             yield item
         await asyncio.sleep(3600)
 
 
-def caption(messages):
+def caption(messages, speaking_seconds=0.05):
     """Run the production caption loop against a fake session; return (previews, saved phrases)."""
     from google import genai
 
     previews, saved = [], []
 
     async def audio():
-        await asyncio.sleep(0.05)
+        await asyncio.sleep(speaking_seconds)
         yield bytes(3200)
 
     async def on_interim(text):
@@ -122,3 +125,37 @@ class GeminiUnclearAudio(unittest.TestCase):
             interim_input_transcription=SimpleNamespace(text=None), input_transcription=SimpleNamespace(text=None))),
             message(final="Hello.")])
         self.assertEqual(saved, ["Hello."])
+
+
+class WholeSentences(unittest.TestCase):
+    """Real call ZGZDJIDV: turns began mid-sentence ("20% share. I will add it...") or repeated the previous one."""
+
+    def test_a_breath_mid_sentence_does_not_split_the_turn(self):
+        _, saved = caption([message(interim="For medicines"), message(final="For medicines and tests"), 0.4,
+                            message(interim="you pay a 20% share."),
+                            message(final="For medicines and tests you pay a 20% share.")], speaking_seconds=3)
+        self.assertEqual(saved, ["For medicines and tests you pay a 20% share."])
+
+    def test_a_real_pause_between_sentences_saves_two_turns(self):
+        _, saved = caption([message(final="Is that okay?"), 2.5, message(final="Is that okay? Thank you.")],
+                           speaking_seconds=4)
+        self.assertEqual(saved, ["Is that okay?", "Thank you."])
+
+    def test_the_last_sentence_is_saved_when_the_speaker_stops(self):
+        _, saved = caption([message(final="Anything else I can help you with?")])
+        self.assertEqual(saved, ["Anything else I can help you with?"])
+
+    def test_the_preview_shows_the_whole_sentence_so_far(self):
+        previews, _ = caption([message(final="For medicines and tests"), message(interim="you pay")],
+                              speaking_seconds=0.5)
+        self.assertIn("For medicines and tests you pay", previews)
+
+    def test_a_reformatted_earlier_part_is_not_repeated_or_cut(self):
+        heard = "Rs 22,134 for the medicines and the test"
+        self.assertEqual(new_words(heard, "₹22,134 for the medicines and the test. That is around 47,014 rupees more."),
+                         "That is around 47,014 rupees more.")
+
+    def test_an_earlier_part_with_extra_words_is_not_repeated(self):
+        heard = "Can you tell me how much you paid for them in total?"
+        final = "So, can you tell me how much you paid for them in total? And did she come by ambulance?"
+        self.assertEqual(new_words(heard, final), "And did she come by ambulance?")

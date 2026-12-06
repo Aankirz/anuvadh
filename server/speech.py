@@ -3,6 +3,7 @@ import asyncio
 import contextlib
 import logging
 import re
+from difflib import SequenceMatcher
 
 from .intents import LANGUAGES
 
@@ -23,6 +24,10 @@ _QUOTED_WORD = "|".join(re.escape(word) for word in sorted(VOCABULARY, key=len, 
 VOCABULARY_ECHO = re.compile(rf"""(?:['"‘“](?:{_QUOTED_WORD})['"’”][,;]?\s*){{2,}}""", re.IGNORECASE)
 TIDY_SECONDS = 3
 FLUSH_SECONDS = 3
+# Gemini ends a phrase at any short pause, even a breath mid-sentence (real call ZGZDJIDV saved turns starting
+# "20% share. I will add it..."). A turn is saved only after the speaker has also been quiet this long, so each
+# turn is a whole sentence for the translation, the agent and the CRM.
+SENTENCE_GAP_SECONDS = 1.2
 TIDY_PROMPT = """You correct live speech-to-text captions from a food-delivery support call.
 Language: {language}. Order numbers look like QB-2048 (QB, a hyphen, four digits).{latest}
 Fix only clear recognition errors: an order number heard as words, letters or bare digits (write it like QB-2048),
@@ -119,12 +124,25 @@ async def stream_captions(audio, language, rate, on_interim, on_phrase, *, proje
         await client.transport.close()
 
 
+def _spoken(word):
+    """A word as said, ignoring punctuation, case and how numbers and rupees are written (Rs 22,134 = ₹22,134)."""
+    word = re.sub(r"\W", "", word.lower())
+    return "" if word == "rs" else word
+
+
 def new_words(heard, final):
-    """Gemini repeats the whole session in every finished caption; keep only what follows the part already saved."""
+    """Gemini repeats the whole session in every finished caption; keep only what follows the part already saved.
+    It may re-punctuate or re-format the earlier part, so the saved words are found by matching, not counting."""
     if final.startswith(heard):
         return final[len(heard):].strip()
-    # Smart formatting may re-punctuate earlier words, so fall back to skipping as many words as were saved.
-    return " ".join(final.split()[len(heard.split()):])
+    words = final.split()
+    said = [(spoken, i) for i, word in enumerate(words) if (spoken := _spoken(word))]
+    before = [spoken for word in heard.split() if (spoken := _spoken(word))]
+    blocks = [b for b in SequenceMatcher(None, before, [w for w, _ in said], autojunk=False).get_matching_blocks()
+              if b.size]
+    if not blocks:
+        return final
+    return " ".join(words[said[blocks[-1].b + blocks[-1].size - 1][1] + 1:])
 
 
 def without_vocabulary_echo(text):
@@ -150,6 +168,22 @@ async def stream_gemini_captions(audio, language, rate, on_interim, on_phrase, *
     closing = asyncio.Event()
     speaking = asyncio.Event()  # a preview is on screen and its finished phrase has not arrived yet
     mime = f"audio/pcm;rate={rate}"
+    sentence = {"text": "", "saver": None}  # finished phrases of the sentence still being spoken
+
+    async def save_sentence():
+        text, sentence["text"] = sentence["text"], ""
+        if text:
+            await on_phrase(text)
+
+    async def save_after_gap():
+        await asyncio.sleep(SENTENCE_GAP_SECONDS)
+        await asyncio.shield(save_sentence())  # more speech arriving now must not cancel a save under way
+
+    def keep_listening():
+        if sentence["saver"]:
+            sentence["saver"].cancel()
+            sentence["saver"] = None
+
     async with genai.Client().aio.live.connect(model=model, config=live_config(language)) as session:
 
         async def send():
@@ -168,14 +202,17 @@ async def stream_gemini_captions(audio, language, rate, on_interim, on_phrase, *
                     interim = content and content.interim_input_transcription
                     if interim and (preview := without_vocabulary_echo(interim.text)):
                         speaking.set()
-                        await on_interim(preview)
+                        keep_listening()
+                        await on_interim(f"{sentence['text']} {preview}".strip())
                     final = content and content.input_transcription
                     if final and (final.text or "").strip():
                         speaking.clear()
                         text, heard = new_words(heard, final.text.strip()), final.text.strip()
                         text = without_vocabulary_echo(text)
                         if text:
-                            await on_phrase(text)
+                            keep_listening()
+                            sentence["text"] = f"{sentence['text']} {text}".strip()
+                            sentence["saver"] = asyncio.create_task(save_after_gap())
                         if closing.is_set():
                             return
                 if not got_any:
@@ -200,3 +237,5 @@ async def stream_gemini_captions(audio, language, rate, on_interim, on_phrase, *
             for task in (sender, receiver):
                 task.cancel()
             await asyncio.gather(sender, receiver, return_exceptions=True)
+            keep_listening()
+            await save_sentence()  # the speaker stopped: the sentence so far is complete
