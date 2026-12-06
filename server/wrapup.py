@@ -246,7 +246,8 @@ def finalize(session, code, customer, ended_at, outcome, notes):
     """Save the rep's decision once. The ticket follows the confirmed outcome."""
     if session.get("wrapup"):
         return session["wrapup"]
-    record = {**draft(session, code, customer, ended_at, outcome), "notes": notes.strip(), "saved_at": ended_at}
+    record = {**draft(session, code, customer, ended_at, outcome), "notes": notes.strip(), "saved_at": ended_at,
+              "usage": session.get("usage")}
     # After-call work: from the end of the conversation to the saved record.
     record["wrapup_seconds"] = seconds_between(record["ended_at"], ended_at)
     if record["ticket"] and record["notes"]:
