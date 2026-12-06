@@ -400,3 +400,12 @@ class TurnLimit(WrapUpFlow):
         response = self.client.post(f"/api/calls/{rep['code']}/turns", headers=self.auth(customer),
                                     json={"id": str(uuid4()), "language": "kn-IN", "text": "ಬ" * 1200})
         self.assertEqual(response.status_code, 409)
+
+
+class NewLanguages(WrapUpFlow):
+    def test_odia_marathi_and_rajasthani_turns_are_accepted(self):
+        rep, customer = self.open_call("QB-C103")
+        for language, text in (("mr-IN", "माझी ऑर्डर QB-3107 आली नाही, पैसे परत हवे"),
+                               ("or-IN", "ମୋ ଅର୍ଡର QB-3107 ଆସିନାହିଁ"), ("raj-IN", "म्हारो ऑर्डर कोनी आयो")):
+            self.say(rep, customer, text, language)
+        self.assertEqual(len(self.view(rep)["turns"]), 3)
