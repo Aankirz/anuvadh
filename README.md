@@ -226,6 +226,7 @@ gcloud auth application-default set-quota-project YOUR_PROJECT_ID
 | `SEARCH_SERVING_CONFIG` | The full serving config printed by `scripts/provision-search.py`. |
 | `SPEECH_MODEL` | `gemini-3.5-transcribe-live` (default): live captions with word-by-word previews. `chirp_3` with `SPEECH_LOCATION=us` also works. |
 | `TRANSLATE_MODEL` | `gemini-3.5-live-translate-preview` (default): each person hears the other interpreted into their language. Set it empty to turn spoken translation off; on-screen translations still use `GEMINI_MODEL`. |
+| `PII_MASKER` | `google` (default): personal data in the saved call record and history is masked by Sensitive Data Protection (ids, cards, emails) plus `GEMINI_MODEL` (names, addresses) plus Indian-format rules. `dlp` skips Gemini; `regex` uses the rules only. The live call is not masked. Accuracy: [bench/results/pii.md](bench/results/pii.md). `DLP_LOCATION` (default `global`) can be set to `asia-south1`. |
 | `SUPPORT_DEMO_KEY` | The team secret’s value. |
 
 **Windows**
@@ -259,7 +260,7 @@ Use this section only when the team needs a new environment. Cloud services can 
 Select the new project and enable billing. Run the following commands with the project selected in `gcloud`.
 
 ```text
-gcloud services enable run.googleapis.com artifactregistry.googleapis.com cloudbuild.googleapis.com aiplatform.googleapis.com speech.googleapis.com firestore.googleapis.com sqladmin.googleapis.com discoveryengine.googleapis.com storage.googleapis.com secretmanager.googleapis.com iam.googleapis.com iamcredentials.googleapis.com
+gcloud services enable run.googleapis.com artifactregistry.googleapis.com cloudbuild.googleapis.com aiplatform.googleapis.com speech.googleapis.com firestore.googleapis.com sqladmin.googleapis.com discoveryengine.googleapis.com storage.googleapis.com secretmanager.googleapis.com iam.googleapis.com iamcredentials.googleapis.com dlp.googleapis.com
 gcloud iam service-accounts create anuvadh-runtime --display-name="Anuvadh runtime"
 gcloud iam service-accounts create anuvadh-builder --display-name="Anuvadh image builder"
 ```
@@ -274,6 +275,7 @@ In **IAM & Admin → IAM**, grant `anuvadh-runtime` the following project roles.
 | Cloud SQL Client | `roles/cloudsql.client` |
 | Cloud SQL Instance User | `roles/cloudsql.instanceUser` |
 | Discovery Engine Viewer | `roles/discoveryengine.viewer` |
+| DLP User | `roles/dlp.user` |
 
 Grant the person deploying permission to use the build and runtime service accounts as appropriate. The runtime account gets **Secret Manager Secret Accessor** on the support key secret in step 5. [Cloud Build service-account setup](https://docs.cloud.google.com/build/docs/securing-builds/configure-user-specified-service-accounts) · [Cloud Run secrets](https://docs.cloud.google.com/run/docs/configuring/services/secrets)
 
