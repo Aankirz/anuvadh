@@ -20,6 +20,7 @@ from .guidance import advise, record_case_action
 from .insights import insights
 from .intents import LANGUAGES
 from .lookup import keyword_search, lookup
+from .privacy import GoogleMasker, masked_record, regex_masker
 from .sessions import (
     FirestoreSessions, MemorySessions, append_turn, attach_translation, authorize, complete_lookup, join_session,
     languages, listener_language, new_session, now, release_customer, set_language, signal_voice, voice_view,
@@ -64,6 +65,7 @@ def local_services(state):
     state.tidy = None
     state.interpret = None
     state.translate_turn = None
+    state.mask = regex_masker
     state.support_key = None
 
 
@@ -96,6 +98,10 @@ def cloud_services(state):
     voice_model = os.getenv("TRANSLATE_MODEL", "gemini-3.5-live-translate-preview")
     state.interpret = partial(interpret, model=voice_model) if voice_model else None
     state.translate_turn = partial(translate_turn, model=text_model)
+    # Masking of the saved record, measured in bench/results/pii.md: "google" (DLP + Gemini), "dlp" or "regex".
+    masker = os.getenv("PII_MASKER", "google")
+    state.mask = regex_masker if masker == "regex" else GoogleMasker(
+        project, os.getenv("DLP_LOCATION", "global"), text_model if masker == "google" else None)
     state.support_key = env("SUPPORT_DEMO_KEY")
 
 
@@ -311,6 +317,12 @@ def require_rep(session, token):
         raise HTTPException(403, "Only support can wrap up a call.")
 
 
+def keep_wrapup(session, record):
+    if session is not None:
+        session["wrapup"] = record
+    return record
+
+
 @app.get("/api/calls/{code}/wrapup")
 async def wrapup_draft(code: str, outcome: str | None = None, authorization: TokenHeader = None):
     """The proposed record for this call (for the chosen outcome, if any). Saved records are returned as saved."""
@@ -339,6 +351,10 @@ async def save_wrapup(code: str, body: WrapUp, authorization: TokenHeader = None
         return finalize(session, code, customer, ended_at, body.outcome, body.notes)
 
     record = await app.state.sessions.change(code, apply)
+    if "masked_by" not in record:
+        # Only what is kept after the call is masked; the live call's own turns stay as spoken until it expires.
+        record = await masked_record(record, app.state.mask)
+        await app.state.sessions.change(code, partial(keep_wrapup, record=record))
     await app.state.sessions.save_history(record)
     return {**record, "saved": True, "outcomes": OUTCOMES}
 
