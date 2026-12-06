@@ -104,8 +104,12 @@ export function useCallSession(role) {
 
   const leave = useCallback(() => {
     if (['calling', 'connecting', 'active'].includes(voice.stage)) void voice.hangUp();
+    // Free the customer's place on the server, so they can join again from another tab or phone.
+    if (role === 'customer' && desk.call) {
+      void request(`/calls/${desk.call.code}/leave`, { token: desk.call.token, body: {} }).catch(() => {});
+    }
     desk.leave();
-  }, [voice, desk]);
+  }, [role, voice, desk]);
 
   return { config, configError, retryConfig: retry, desk, voice, captions, language, setLanguage, leave };
 }

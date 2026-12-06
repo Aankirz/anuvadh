@@ -30,7 +30,7 @@ def authorize(session, token):
     for role in ("rep", "customer"):
         if secrets.compare_digest(session["tokens"].get(role, ""), hashed):
             return role
-    raise HTTPException(403, "This device does not have access to the call.")
+    raise HTTPException(403, "This device is no longer on the call. Join again with the call code.")
 
 
 def new_session(customer_id, language, token):
@@ -49,9 +49,19 @@ def join_session(session, token):
     if session is None or session["expires_at"] <= now():
         raise HTTPException(404, "That code expired or could not be found.")
     if "customer" in session["tokens"]:
-        raise HTTPException(409, "A customer already joined this call.")
+        raise HTTPException(409, "Someone has already joined this call. Leave it on the other device, or ask support to let you rejoin.")
     session["tokens"]["customer"] = token_hash(token)
     return session["customer_language"]
+
+
+def release_customer(session, token):
+    """Free the customer's place: the customer leaving, or support letting them rejoin from another device."""
+    authorize(session, token)
+    session["tokens"].pop("customer", None)
+    voice = session.get("voice") or {}
+    if voice.get("state") in {"ringing", "active"}:
+        session["voice"] = {**voice, "state": "ended", "ended_at": now(), "ended_by": "customer"}
+    return {"customer_joined": False}
 
 
 def touch(session):
