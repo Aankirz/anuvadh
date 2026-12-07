@@ -60,7 +60,7 @@ function StartCall({ config, enterpriseId, onEnterprise, onEnter, ended, saved }
   const [customers, setCustomers] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(ended);
-  const needsKey = config.mode === 'cloud';
+  const needsKey = config.needs_key ?? config.mode === 'cloud';
   const companyOf = row => row.enterprise ?? DEFAULT_ENTERPRISE;
   const listed = customers?.filter(row => companyOf(row) === enterpriseId);
   const counts = customers && Object.fromEntries(config.enterprises.map(row =>
