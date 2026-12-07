@@ -258,7 +258,6 @@ def snapshot(session, role):
 async def config():
     return {
         "mode": app.state.mode,
-        "needs_key": app.state.support_key is not None,
         "languages": LANGUAGES,
         "enterprises": ENTERPRISES,
         "max_turn_chars": MAX_TYPED_TURN_CHARS,
