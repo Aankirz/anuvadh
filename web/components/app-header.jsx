@@ -26,9 +26,9 @@ function Brand({ enterprise }) {
 /** Top bar: "<Company> powered by Anuvadh" once a company is chosen. The customer screen passes no nav. */
 export function AppHeader({ section, mode, children, nav = true, enterprise = null }) {
   return <header className="sticky top-0 z-20 border-b bg-background/85 backdrop-blur supports-[backdrop-filter]:bg-background/70">
-    <div className="flex h-14 items-center gap-3 px-4 sm:px-6">
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2 sm:h-14 sm:flex-nowrap sm:px-6 sm:py-0">
       <Brand enterprise={enterprise} />
-      {nav ? <nav aria-label="Main" className="flex items-center gap-1 text-sm sm:ml-2">
+      {nav ? <nav aria-label="Main" className="flex items-center gap-1 text-sm max-sm:order-last max-sm:-ml-2.5 max-sm:basis-full sm:ml-2">
         {[['Support desk', '/support/'], ['Insights', '/insights/'], ['CRM', '/crm/']].map(([label, href]) =>
           <a key={href} href={href} aria-current={section === label ? 'page' : undefined}
             className="whitespace-nowrap rounded-md px-2.5 py-1 text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-[current=page]:bg-accent aria-[current=page]:text-foreground">{label}</a>)}

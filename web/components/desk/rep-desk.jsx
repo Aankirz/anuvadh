@@ -81,7 +81,7 @@ function StartCall({ config, enterpriseId, onEnterprise, onEnter, ended, saved }
     }
   }
 
-  return <main className="mx-auto grid w-full max-w-5xl flex-1 items-center gap-12 px-4 py-12 sm:px-6 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+  return <main className="mx-auto grid w-full max-w-5xl flex-1 content-start items-start gap-10 px-4 py-8 sm:px-6 md:content-center md:items-center md:gap-12 md:py-12 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
     <form onSubmit={submit} className="flex max-w-sm flex-col gap-6">
       <div className="flex flex-col gap-2">
         <h1 className="text-3xl font-semibold tracking-tight">Start a support call</h1>
@@ -279,7 +279,7 @@ function Desk({ session, enterprise, onSaved }) {
   return <div className="flex min-h-0 w-full flex-1 flex-col">
     <CallBar session={session} wrapping={wrapping} onWrapUp={() => setWrapping(true)} />
     <div className="grid min-h-0 flex-1 lg:grid-cols-[minmax(0,1fr)_minmax(360px,0.9fr)]">
-      <section aria-label="Conversation" className="flex min-h-[420px] flex-col lg:min-h-0 lg:border-r">
+      <section aria-label="Conversation" className="flex min-h-[280px] flex-col sm:min-h-[420px] lg:min-h-0 lg:border-r">
         <Transcript className="flex-1" turns={desk.state?.turns} viewer="rep" languages={config.languages} brand={enterprise?.name}
           preview={captions.preview} previewLanguage={language} emptyText={emptyText} />
         <div className="border-t p-4 sm:px-6">
