@@ -87,7 +87,6 @@ function StartCall({ config, enterpriseId, onEnterprise, onEnter, ended, saved }
         <h1 className="text-3xl font-semibold tracking-tight">Start a support call</h1>
         <p className="text-muted-foreground text-pretty">Pick the company and the customer. The agent loads their {records} and the company&apos;s policies as you talk.</p>
       </div>
-      <TryItSteps />
       <>
           <EnterprisePicker enterprises={config.enterprises} value={enterpriseId} onChange={onEnterprise} counts={counts} />
           <div className="flex flex-col gap-2">
@@ -123,24 +122,34 @@ function StartCall({ config, enterpriseId, onEnterprise, onEnter, ended, saved }
         <ClipboardCheck className="size-4" />Call saved{saved.ticket ? ` · ticket ${saved.ticket.id} sent to ${saved.ticket.team}` : ''}.
       </p>}
     </form>
-    <div className="relative hidden aspect-square w-full max-w-md justify-self-center md:block" aria-hidden="true">
-      <AgentOrb state="idle" className="size-full" />
+    <div className="flex w-full max-w-sm flex-col gap-8 justify-self-center">
+      <div className="relative hidden aspect-square w-56 self-center md:block" aria-hidden="true">
+        <AgentOrb state="idle" className="size-full" />
+      </div>
+      <TryItSteps />
     </div>
   </main>;
 }
 
 /** Hackathon demo guide: judges play both sides, so the start screen says how. */
 function TryItSteps() {
-  return <div className="flex flex-col gap-2 rounded-lg border bg-muted/40 p-3 text-sm">
-    <p className="flex items-center gap-2 font-medium"><Info className="size-4" />How to try it</p>
-    <ol className="flex list-decimal flex-col gap-1 pl-5 text-muted-foreground">
-      <li>Pick any company.</li>
-      <li>Pick any customer. Each one speaks a different language.</li>
-      <li>Open the call and share the call code with the customer: open the join link on your phone or in another browser.</li>
-      <li>Press Call, speak in your language, and the customer hears it in theirs.</li>
+  const steps = [
+    'Pick any company.',
+    'Pick any customer. Each one speaks a different language.',
+    'Open the call, then share the call code with the customer: open the join link on your phone or in another browser.',
+    'Press Call and speak in your language. The customer hears it in theirs.',
+  ];
+  return <section aria-labelledby="try-it" className="flex flex-col gap-4">
+    <h2 id="try-it" className="text-sm font-medium">How to try it</h2>
+    <ol className="flex flex-col gap-3">
+      {steps.map((step, index) => <li key={index} className="flex gap-3 text-sm text-muted-foreground">
+        <span className="grid size-6 shrink-0 place-items-center rounded-full border font-mono text-xs text-foreground">{index + 1}</span>
+        <span className="pt-0.5 text-pretty">{step}</span>
+      </li>)}
     </ol>
-    <p className="text-xs text-muted-foreground">This is a hackathon prototype, so you play both the support executive and the customer. In a real rollout the customer is simply on the phone line.</p>
-  </div>;
+    <p className="flex gap-2 text-xs text-muted-foreground text-pretty"><Info className="mt-px size-3.5 shrink-0" />
+      This is a hackathon prototype, so you play both the support executive and the customer. In a real rollout the customer is simply on the phone line.</p>
+  </section>;
 }
 
 /** The next thing to do on the call, shown until the conversation starts. */
