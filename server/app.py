@@ -147,7 +147,8 @@ def cloud_services(state):
     masker = os.getenv("PII_MASKER", "google")
     state.mask = regex_masker if masker == "regex" else GoogleMasker(
         project, os.getenv("DLP_LOCATION", "global"), text_model if masker == "google" else None)
-    state.support_key = env("SUPPORT_DEMO_KEY")
+    # Optional: with no SUPPORT_DEMO_KEY anyone can start a rep call (open demo for judges).
+    state.support_key = os.getenv("SUPPORT_DEMO_KEY") or None
 
 
 @asynccontextmanager

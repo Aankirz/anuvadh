@@ -1,18 +1,16 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { Check, ClipboardCheck, Copy, KeyRound, LoaderCircle, LogOut } from 'lucide-react';
+import { Check, ClipboardCheck, Copy, Info, LoaderCircle, LogOut } from 'lucide-react';
 import { AgentOrb } from '@/components/agent-orb';
 import { AppHeader } from '@/components/app-header';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { request } from '@/lib/api';
 import { DEFAULT_ENTERPRISE, findEnterprise, labelsOf, saveEnterprise, savedEnterprise } from '@/lib/enterprise';
 import { cn } from '@/lib/utils';
-import { forgetSupportKey, saveSupportKey, savedSupportKey } from '@/lib/support-key';
 import { useCallSession } from '@/hooks/use-call-session';
 import { AgentPanel } from './agent-panel';
 import { CallButtons, CallStatus, LanguageSelect, isOnCall } from './call-controls';
@@ -55,12 +53,9 @@ function EnterprisePicker({ enterprises, value, onChange, counts }) {
 
 function StartCall({ config, enterpriseId, onEnterprise, onEnter, ended, saved }) {
   const [selected, setSelected] = useState('');
-  const [supportKey, setSupportKey] = useState('');
-  // Customer names are only listed once the support key is accepted; a working key is remembered in this browser.
   const [customers, setCustomers] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(ended);
-  const needsKey = config.mode === 'cloud';
   const companyOf = row => row.enterprise ?? DEFAULT_ENTERPRISE;
   const listed = customers?.filter(row => companyOf(row) === enterpriseId);
   const counts = customers && Object.fromEntries(config.enterprises.map(row =>
@@ -70,45 +65,21 @@ function StartCall({ config, enterpriseId, onEnterprise, onEnter, ended, saved }
   const records = labelsOf(findEnterprise(config.enterprises, enterpriseId)).records.toLowerCase();
   const details = row => [row.city, config.languages[row.language] ?? row.language, row.tier].join(' · ');
 
-  async function unlock(key) {
-    setBusy(true);
-    try {
-      setCustomers(await request('/customers', { supportKey: key }));
-      if (needsKey) saveSupportKey(key);
-      setSupportKey(key);
-    } catch (problem) {
-      if (problem.status === 403) forgetSupportKey();
-      setError(problem.message);
-    }
-    setBusy(false);
-  }
-
   useEffect(() => {
-    const key = savedSupportKey();
-    if (key || !needsKey) unlock(key);
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps -- load once on mount
+    request('/customers').then(setCustomers, problem => setError(problem.message));
+  }, []);
 
   async function submit(event) {
     event.preventDefault();
     setError('');
-    if (!customers) return unlock(supportKey);
     setBusy(true);
     try {
-      onEnter(await request('/calls', { body: { customer_id: customer, support_key: supportKey } }));
+      onEnter(await request('/calls', { body: { customer_id: customer } }));
     } catch (problem) {
-      if (problem.status === 403) forgetKey();
       setError(problem.message);
       setBusy(false);
     }
   }
-
-  function forgetKey() {
-    forgetSupportKey();
-    setSupportKey('');
-    setCustomers(null);
-  }
-
-  const locked = needsKey && !customers;
 
   return <main className="mx-auto grid w-full max-w-5xl flex-1 items-center gap-12 px-4 py-12 sm:px-6 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
     <form onSubmit={submit} className="flex max-w-sm flex-col gap-6">
@@ -116,13 +87,7 @@ function StartCall({ config, enterpriseId, onEnterprise, onEnter, ended, saved }
         <h1 className="text-3xl font-semibold tracking-tight">Start a support call</h1>
         <p className="text-muted-foreground text-pretty">Pick the company and the customer. The agent loads their {records} and the company&apos;s policies as you talk.</p>
       </div>
-      {locked
-        ? <div className="flex flex-col gap-2">
-          <Label htmlFor="support-key">Support access key</Label>
-          <Input id="support-key" type="password" autoComplete="off" required autoFocus value={supportKey}
-            onChange={event => setSupportKey(event.target.value)} />
-        </div>
-        : <>
+      <>
           <EnterprisePicker enterprises={config.enterprises} value={enterpriseId} onChange={onEnterprise} counts={counts} />
           <div className="flex flex-col gap-2">
             <Label htmlFor="customer">Customer</Label>
@@ -150,21 +115,57 @@ function StartCall({ config, enterpriseId, onEnterprise, onEnter, ended, saved }
               </SelectContent>
             </Select>
           </div>
-          {needsKey && <p className="flex items-center gap-2 text-sm text-muted-foreground">
-            <KeyRound className="size-4" />Support access key saved on this browser.
-            <Button type="button" variant="link" size="sm" className="h-auto px-0" onClick={forgetKey}>Forget</Button>
-          </p>}
-        </>}
-      <Button size="lg" disabled={busy || (!locked && !customer)}>{busy && <LoaderCircle className="animate-spin" />}{locked ? 'Continue' : 'Open call'}</Button>
+        </>
+      <Button size="lg" disabled={busy || !customer}>{busy && <LoaderCircle className="animate-spin" />}Open call</Button>
       {error && <p className="text-sm text-destructive" role="alert">{error}</p>}
       {saved && !error && <p className="flex items-center gap-2 text-sm text-success" role="status">
         <ClipboardCheck className="size-4" />Call saved{saved.ticket ? ` · ticket ${saved.ticket.id} sent to ${saved.ticket.team}` : ''}.
       </p>}
     </form>
-    <div className="relative hidden aspect-square w-full max-w-md justify-self-center md:block" aria-hidden="true">
-      <AgentOrb state="idle" className="size-full" />
+    <div className="flex w-full max-w-sm flex-col gap-8 justify-self-center">
+      <div className="relative hidden aspect-square w-56 self-center md:block" aria-hidden="true">
+        <AgentOrb state="idle" className="size-full" />
+      </div>
+      <TryItSteps />
     </div>
   </main>;
+}
+
+/** Hackathon demo guide: judges play both sides, so the start screen says how. */
+function TryItSteps() {
+  const steps = [
+    'Pick any company.',
+    'Pick any customer. Each one speaks a different language.',
+    'Open the call, then share the call code with the customer: open the join link on your phone or in another browser.',
+    'Press Call and speak in your language. The customer hears it in theirs.',
+  ];
+  return <section aria-labelledby="try-it" className="flex flex-col gap-4">
+    <h2 id="try-it" className="text-sm font-medium">How to try it</h2>
+    <ol className="flex flex-col gap-3">
+      {steps.map((step, index) => <li key={index} className="flex gap-3 text-sm text-muted-foreground">
+        <span className="grid size-6 shrink-0 place-items-center rounded-full border font-mono text-xs text-foreground">{index + 1}</span>
+        <span className="pt-0.5 text-pretty">{step}</span>
+      </li>)}
+    </ol>
+    <p className="flex gap-2 text-xs text-muted-foreground text-pretty"><Info className="mt-px size-3.5 shrink-0" />
+      This is a hackathon prototype, so you play both the support executive and the customer. In a real rollout the customer is simply on the phone line.</p>
+  </section>;
+}
+
+/** The next thing to do on the call, shown until the conversation starts. */
+function NextStep({ joined, onCall, hasTurns }) {
+  if (hasTurns && !onCall) return null;
+  const text = !joined
+    ? 'Next: copy the call code above (it copies the join link) and open it on your phone or in another browser. That screen is the customer.'
+    : !onCall
+      ? 'Customer joined. Press Call and speak in your language; they hear you in theirs.'
+      : hasTurns
+        ? null
+        : 'Talk as the customer on the other device. Agent assist on the right finds their details and suggests the next step. End the call to see the wrap-up.';
+  if (!text) return null;
+  return <p role="status" className="basis-full flex items-start gap-2 rounded-md bg-muted/60 px-3 py-2 text-sm text-muted-foreground">
+    <Info className="mt-0.5 size-4 shrink-0" />{text}
+  </p>;
 }
 
 function CopyLink({ code }) {
@@ -256,6 +257,7 @@ function CallBar({ session, wrapping, onWrapUp }) {
       {state?.customer_joined && !isOnCall(voice) && !state?.closed && <LetCustomerRejoin call={call} onDone={desk.refresh} />}
       <LeaveButton unsaved={state?.turns.length > 0} onLeave={() => leave()} />
     </div>
+    <NextStep joined={state?.customer_joined} onCall={isOnCall(voice)} hasTurns={state?.turns.length > 0} />
     <TranslationBar session={session} className="basis-full" />
     {(voice.error || captions.error || desk.connection) && <p role="alert" className="basis-full text-sm text-warning">
       {voice.error || captions.error || desk.connection}
